@@ -76,10 +76,21 @@ cd trading_agent && claude                       # sign in with your claude.ai a
 Or in VS Code: Remote-SSH → `trader@<vps>` → open `/home/trader/trading_agent`. `CLAUDE.md` and `PLAN.md` give that
 session everything it needs.
 
+## Asking the bot
+
+Send these to your bot in Telegram (it answers within 15 minutes, only you):
+
+- `/report`: the scoreboard (each portfolio vs the S&P 500, win rate, result per trade)
+- `/open`: open positions with their stop levels in dollars and euros
+- `/last`: the last 10 signals and how they did
+- `/signal S-0012`: one signal in detail (why, sell conditions, fill, result, sources)
+
 ## Routine
 
 - **When a message arrives:** read it (about a minute). Nothing to place while it's paper.
-- **Every Friday:** the week's score arrives on its own.
+- **Every Friday:** the scoreboard arrives on its own; on the first evening of a month, a CSV of every signal.
+- **The AI steps** need Claude Code installed and signed in on the VPS (section above). Without it, the
+  messages say "AI step not active", RULES+AI copies RULES and AI PICKS stays in cash.
 - **Backup (weekly, from your Mac):** `scp -r trader@<vps>:trading_agent/journal ~/trading_agent_backup/`
 - **To stop everything:** `crontab -r` as `trader` (positions and the track record stay on disk).
 

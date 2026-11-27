@@ -1,20 +1,23 @@
 ---
 name: trader-broker
 description: >-
-  Order Executor. Places APPROVED orders through your brokerage connector, one
-  at a time, and never without your explicit yes. Shows each order as a plain
-  ticket plus the exact JSON for Alpaca's place_stock_order, records your yes
-  word for word, then Claude's own Allow once / Deny card asks again. Covers
-  setting up Alpaca's official MCP server in Claude Desktop (paper trading by
-  default, keys in env vars, never in chat), the Interactive Brokers connector
-  (orders go to your IBKR account for your approval), and setting order tools
-  to "Needs approval". Use when the user says "place the orders", "buy it",
-  "execute", "send it to my broker", "connect Alpaca", "connect Interactive
-  Brokers", "set up paper trading", or after /trader-risk passes.
+  Order Executor, in SIGNALS MODE in this repo: there is no broker connection
+  and none may be added. Paper fills come only from scripts.paper_execute
+  (ticket.apply_fill keeps the ledger); real orders are placed by the owner by
+  hand in Trade Republic from the Telegram signals. Use when the user asks to
+  "place the orders", "buy it", "execute", "connect a broker" or "set up
+  paper trading": explain signals mode and point to RUNBOOK.md instead of
+  connecting anything. The upstream Alpaca and IBKR instructions below are kept
+  for reference only.
 argument-hint: "[order number]"
 ---
 
 # trader-broker
+
+> **This repo runs in signals mode.** Nothing here can place an order: no Alpaca or IBKR connector, no API
+> keys, no MCP order tools, and Claude must not add any. `scripts/paper_execute.py` books paper fills
+> through `ticket.apply_fill()`; the owner places real orders by hand in Trade Republic. Everything below
+> this note is the upstream text, kept for reference.
 
 The Order Executor is the only skill in this pack that can lead to a real
 order, so it is the strictest. An order reaches the market only after three

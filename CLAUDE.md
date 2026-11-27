@@ -24,4 +24,17 @@ real order by hand in Trade Republic. The design and the reasons are in `PLAN.md
 
 ## Commands
 
-- Tests: `python3 -m unittest discover -s tests` (must be green before any commit).
+- Tests: `python3 -m unittest discover -s tests` (must be green before any commit; keep Python 3.8 working).
+- Setup (owner, once): `python3 -m scripts.setup_secrets`, `python3 -m scripts.universe`,
+  `python3 -m scripts.runner --init --budget-eur 3000`.
+- What cron runs every 15 minutes: `python3 -m scripts.runner` (it decides what is due in New York time).
+- Try a window without sending anything: `python3 -m scripts.runner --force evening --dry-run` (add `--no-ai` to skip
+  the AI steps). State: `python3 -m scripts.runner --status`.
+- Telegram check: `python3 -m scripts.notify_telegram --test`.
+
+## Where things are
+
+- Strategy rules: `scripts/config.py` (`RULES_SPEC`, `portfolio_config`), written to `trader/rules.json` on `--init`.
+- AI prompts and schemas: `prompts/` (bump `prompts/VERSION` on any change).
+- Track record: `journal/signals.db` (every signal and fill), `journal/values.csv` (daily values),
+  `journal/ai/<day>/` (every AI call, gzip), `journal/decisions.md` (why the rules are what they are).
