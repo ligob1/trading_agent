@@ -105,7 +105,8 @@ def execute_due(book, bars, eur_per_usd, today, ledger, max_late_days=5):
         elif t not in book.holdings():
             book.meta.pop(t, None)
         ledger.record_fill(o["signal_id"], due, price, qty, fee)
-        events.append({"kind": "fill", "order": o, "price": price, "qty": qty, "fee": fee, "day": due})
+        events.append({"kind": "fill", "order": o, "price": price, "qty": qty, "fee": fee, "day": due,
+                       "stop": (book.meta.get(t) or {}).get("stop_price") if o["side"] == "buy" else None})
     book.pending = keep
     book.save()
     return events

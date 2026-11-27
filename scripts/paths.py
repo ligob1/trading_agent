@@ -27,3 +27,14 @@ def portfolio_dir(name):
 def ensure_dir(path):
     os.makedirs(path, exist_ok=True)
     return path
+
+
+def use_root(trader, journal=None):
+    """Point every data path at another folder (tests, or a second data set). Secrets are not affected."""
+    global TRADER, JOURNAL, CACHE, BRIEFINGS, LOGS, STATE
+    TRADER = trader
+    JOURNAL = journal or os.path.join(trader, "journal")
+    CACHE = os.path.join(TRADER, "cache")
+    BRIEFINGS = os.path.join(TRADER, "briefings")
+    LOGS = os.path.join(TRADER, "logs")
+    STATE = os.path.join(TRADER, "state")

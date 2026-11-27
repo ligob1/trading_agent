@@ -1,0 +1,74 @@
+"""Fake SEC filings and Yahoo prices for end-to-end tests (no network)."""
+
+import datetime as dt
+import json
+
+from scripts import net
+
+QUARTERS = [("2024-10-01", "2024-12-31"), ("2025-01-01", "2025-03-31"), ("2025-04-01", "2025-06-30"),
+            ("2025-07-01", "2025-09-30"), ("2025-10-01", "2025-12-31"), ("2026-01-01", "2026-03-31"),
+            ("2026-04-01", "2026-06-30"), ("2026-07-01", "2026-09-30")]
+
+
+def company_facts(cik, name, growth_pct, op_margin_pct, net_margin_pct, eps_q, base_revenue=1000.0):
+    """Eight quarters of 10-Q facts, each filed 35 days after the quarter ends."""
+    rev, oi, ni, eps = [], [], [], []
+    for i, (start, end) in enumerate(QUARTERS):
+        filed = (dt.date.fromisoformat(end) + dt.timedelta(days=35)).isoformat()
+        r = base_revenue * (1 + growth_pct / 100.0) ** (i // 4)
+        base = {"start": start, "end": end, "filed": filed, "form": "10-Q", "fy": 2026, "fp": "Q%d" % (i % 4 + 1),
+                "accn": "%s-%d" % (cik, i)}
+        rev.append(dict(base, val=r))
+        oi.append(dict(base, val=r * op_margin_pct / 100.0))
+        ni.append(dict(base, val=r * net_margin_pct / 100.0))
+        eps.append(dict(base, val=eps_q))
+    return {"cik": int(cik), "entityName": name, "facts": {"us-gaap": {
+        "Revenues": {"units": {"USD": rev}}, "OperatingIncomeLoss": {"units": {"USD": oi}},
+        "NetIncomeLoss": {"units": {"USD": ni}}, "EarningsPerShareDiluted": {"units": {"USD/shares": eps}}}}}
+
+
+def chart(closes, splits=(), dividends=(), low_factor=0.98):
+    """A Yahoo chart payload. closes: {iso date: close}; bars stamped 14:30 UTC."""
+    days = sorted(closes)
+    stamps = [int((dt.datetime.fromisoformat(d + "T14:30:00") - dt.datetime(1970, 1, 1)).total_seconds()) for d in days]
+    q = {"open": [closes[d] for d in days], "high": [closes[d] * 1.01 for d in days],
+         "low": [closes[d] * low_factor for d in days], "close": [closes[d] for d in days],
+         "volume": [1000] * len(days)}
+    events = {"splits": {}, "dividends": {}}
+    for d, ratio in splits:
+        ts = stamps[days.index(d)] if d in days else 0
+        events["splits"][str(ts)] = {"date": ts, "numerator": ratio, "denominator": 1}
+    for d, amount in dividends:
+        ts = stamps[days.index(d)]
+        events["dividends"][str(ts)] = {"date": ts, "amount": amount}
+    return {"chart": {"result": [{"meta": {"currency": "USD"}, "timestamp": stamps, "events": events,
+                                  "indicators": {"quote": [q], "adjclose": [{"adjclose": q["close"]}]}}],
+                      "error": None}}
+
+
+class FakeWeb:
+    """Answers SEC company-facts and Yahoo chart URLs from dicts; counts requests."""
+
+    def __init__(self, facts, charts):
+        self.facts, self.charts, self.calls = facts, charts, []
+
+    def get_json(self, url, ttl=None):
+        self.calls.append(url)
+        if "companyfacts/CIK" in url:
+            cik = url.split("CIK")[1].split(".")[0]
+            if cik not in self.facts:
+                raise net.HttpError("404 for %s" % url, 404)
+            return self.facts[cik]
+        raise net.HttpError("unexpected %s" % url, 404)
+
+    def get_text(self, url, ttl=None):
+        self.calls.append(url)
+        if "/v8/finance/chart/" in url:
+            sym = url.split("/v8/finance/chart/")[1].split("?")[0]
+            if sym not in self.charts:
+                return json.dumps({"chart": {"result": None, "error": {"description": "No data found"}}})
+            return json.dumps(self.charts[sym])
+        raise net.HttpError("unexpected %s" % url, 404)
+
+    def get(self, url, ttl=None):
+        return self.get_text(url, ttl).encode("utf-8")

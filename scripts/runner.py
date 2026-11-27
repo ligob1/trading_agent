@@ -1,0 +1,369 @@
+"""The scheduled runner. Cron calls it every 15 minutes; it works out what is due (New York time) and does it once.
+
+    python3 -m scripts.runner --init --budget-eur 3000    # create the three paper portfolios (once)
+    python3 -m scripts.runner                             # what cron runs
+    python3 -m scripts.runner --dry-run                   # print the Telegram messages instead of sending them
+    python3 -m scripts.runner --force evening             # run the evening window now
+    python3 -m scripts.runner --status
+
+Windows: morning 08:30 New York (the AI reads overnight news; idle until the AI layer is switched on) and evening
+16:45 (fills, stops, dividends, the screen on review days, rebalances, exits, messages). A missed evening is caught
+up when the server is back, for up to five trading days.
+"""
+
+import argparse
+import datetime as dt
+import fcntl
+import os
+import sys
+import traceback
+
+from . import book as bookmod
+from . import (config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, rules, screen_run,
+               secretstore, signals, track, universe)
+
+MORNING = dt.time(8, 30)
+EVENING = dt.time(16, 45)
+MAX_CATCH_UP = 5
+SILENT = ("rules",)  # the control portfolio: in the track record, not in your Telegram
+
+
+class Deps:
+    """Everything a run needs from outside (replaced in tests)."""
+
+    def __init__(self, web, telegram, ledger, now_utc, log=None, ai=None):
+        self.web, self.telegram, self.ledger, self.now_utc = web, telegram, ledger, now_utc
+        self.log = log or (lambda msg: None)
+        self.ai = ai
+
+
+# ---------------------------------------------------------------- state and timing
+
+def state_path():
+    return os.path.join(paths.STATE, "runner.json")
+
+
+def load_state():
+    return config.read_json(state_path(), {"done": {}, "first_build": {}, "errors": {}})
+
+
+def save_state(state):
+    config.write_json(state_path(), state)
+
+
+def evening_days_due(now_utc, state):
+    """Trading days whose evening run is due, oldest first (at most MAX_CATCH_UP)."""
+    ny = nyse_calendar.to_new_york(now_utc)
+    today = ny.date()
+    latest = today if nyse_calendar.is_trading_day(today) and ny.time() >= EVENING \
+        else nyse_calendar.previous_trading_day(today)
+    done = state["done"].get("evening")
+    if not done:
+        return [latest]
+    days, d = [], latest
+    while d.isoformat() > done and len(days) < MAX_CATCH_UP:
+        days.append(d)
+        d = nyse_calendar.previous_trading_day(d)
+    return sorted(days)
+
+
+def morning_due(now_utc, state):
+    ny = nyse_calendar.to_new_york(now_utc)
+    d = ny.date()
+    if nyse_calendar.is_trading_day(d) and MORNING <= ny.time() < nyse_calendar.OPEN \
+            and state["done"].get("morning") != d.isoformat():
+        return d
+    return None
+
+
+def iso_z(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------- setup
+
+def init(budget_eur, eur_per_usd):
+    """Create the three paper portfolios (the same euro budget each) and the screen rules."""
+    for name in paths.PORTFOLIOS:
+        bookmod.Book.create(name, config.portfolio_config(float(budget_eur) / float(eur_per_usd), budget_eur))
+    config.load_rules()
+    state = load_state()
+    state["first_build"] = {n: False for n in paths.PORTFOLIOS}
+    save_state(state)
+
+
+# ---------------------------------------------------------------- market data
+
+def market_data(deps, symbols, day):
+    """symbols: {book ticker: Yahoo symbol}. Returns (bars, dividends, closes, eur_per_usd by date)."""
+    bars, divs, closes = {}, {}, {}
+    start = day - dt.timedelta(days=14)
+    for t, ysym in sorted(symbols.items()):
+        try:
+            h = prices.history(deps.web, ysym, start, day, ttl=1800)
+        except (prices.PriceError, net.HttpError) as e:
+            deps.log("no prices for %s: %s" % (t, e))
+            continue
+        bars[t] = {b["date"]: b for b in h["bars"]}
+        divs[t] = h["dividends"]
+        past = [b for b in h["bars"] if b["date"] <= day.isoformat()]
+        if past:
+            closes[t] = past[-1]["close"]
+    fx = prices.history(deps.web, "EURUSD=X", start, day, ttl=1800)
+    rates = {b["date"]: 1.0 / b["close"] for b in fx["bars"] if b["close"]}
+    if not rates:
+        raise prices.PriceError("no EUR/USD rate")
+    rates["latest"] = rates[max(k for k in rates)]
+    return bars, divs, closes, rates
+
+
+# ---------------------------------------------------------------- signals
+
+def _buy_reasons(t, screen):
+    m = (screen or {}).get("metrics", {}).get(t) or {}
+    rank = (screen or {}).get("ranked", []).index(t) + 1 if t in (screen or {}).get("ranked", []) else None
+    bits = []
+    if rank:
+        bits.append("screen rank %d" % rank)
+    if m.get("pe"):
+        bits.append("P/E %.1f" % m["pe"])
+    if m.get("operating_margin") is not None:
+        bits.append("operating margin %.1f%%" % m["operating_margin"])
+    if m.get("revenue_growth_yoy") is not None:
+        bits.append("revenue %s y/y" % signals.pct(m["revenue_growth_yoy"]))
+    return " · ".join(bits)
+
+
+def _sell_reason(o):
+    why = o.get("why") or ""
+    if "not in your targets" in why:
+        return "no longer among the picks at this review"
+    if why.startswith("drifted"):
+        return "trimmed back to its equal share (%s)" % why
+    return why or "rebalance"
+
+
+def make_signal(deps, b, o, info, screen, prices_now, rate, trigger, review):
+    t = o["symbol"].upper()
+    u = info.get(t) or {}
+    price = prices_now.get(t)
+    common = dict(created_at=iso_z(deps.now_utc), portfolio=b.name, trigger=trigger, ticker=t, isin=u.get("isin"),
+                  name=(u.get("name") or t).title(), price_at_signal=price, status="pending")
+    if o["side"] == "buy":
+        amount = float(o["notional"])
+        return deps.ledger.add(action="BUY", amount_usd=amount, amount_eur=round(amount * rate, 2),
+                               stop_price=round(price * (1 - b.cfg["stop_loss_pct"] / 100.0), 4) if price else None,
+                               conditions=signals.buy_conditions(b.cfg, price, rate, review) if price else [],
+                               reasons=_buy_reasons(t, screen), **common)
+    qty = float(o["qty"])
+    amount = o.get("_usd") or (qty * price if price else None)
+    return deps.ledger.add(action="SELL_ALL" if o.get("sell_all") else "SELL", qty=qty, amount_usd=amount,
+                           amount_eur=round(amount * rate, 2) if amount else None, reasons=_sell_reason(o),
+                           closes=(b.meta.get(t) or {}).get("signal_id"), **common)
+
+
+def queue(deps, b, orders, info, screen, prices_now, rate, trigger, review):
+    """Risk-check a batch, turn the passed orders into signals and pending paper orders. Returns
+    (signal ids, blocked lines)."""
+    passed, blocked, _ = rules.risk_check(b, orders, prices_now, iso_z(deps.now_utc), deps.now_utc)
+    ids = []
+    fill_on = paper_execute.fill_day(deps.now_utc).isoformat()
+    for o in passed:
+        sid = make_signal(deps, b, o, info, screen, prices_now, rate, trigger, review)
+        pend = {k: v for k, v in o.items() if not k.startswith("_")}
+        pend.update(signal_id=sid, fill_on=fill_on)
+        b.pending.append(pend)
+        ids.append(sid)
+    b.save()
+    lines = ["%s %s: %s" % (o["side"], o["symbol"], "; ".join(reasons)) for o, reasons in blocked]
+    return ids, lines
+
+
+# ---------------------------------------------------------------- the evening window
+
+def run_evening(deps, day, state, catch_up=False):
+    books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS}
+    uni = universe.load()
+    info = {u["ticker"]: u for u in uni}
+    spec = config.load_rules()
+    held = set()
+    for b in books.values():
+        held |= set(b.holdings()) | b.pending_tickers()
+    symbols = {t: (info.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t) for t in held}
+    symbols["SPY"] = "SPY"
+    bars, divs, closes, rates = market_data(deps, symbols, day)
+    rate = rates["latest"]
+    sections = {n: [] for n in books}
+
+    for n, b in books.items():
+        fills = paper_execute.execute_due(b, bars, rates, day, deps.ledger)
+        stops = paper_execute.check_stops(b, bars, day, rates, deps.ledger, iso_z(deps.now_utc))
+        credited = paper_execute.credit_dividends(b, divs, day)
+        sections[n].append(("Paper fills", [signals.fill_line(e, rate) for e in fills if e["kind"] == "fill"] +
+                            ["  #%s not filled: %s" % (e["order"]["signal_id"], e["why"])
+                             for e in fills if e["kind"] == "skipped"]))
+        sections[n].append(("", [signals.stop_line(e) for e in stops]))
+        sections[n].append(("", ["Dividend %s: %s after withholding" % (t, signals.eur(v * rate))
+                                 for t, _, v in credited]))
+
+    review_day = day in nyse_calendar.rebalance_days(day.year)
+    first = {n: not state["first_build"].get(n, True) for n in ("rules", "rules_ai")}
+    screen = None
+    if review_day or any(first.values()):
+        screen = screen_run.run(deps.web, uni, spec, day, log=deps.log)
+        screen_run.save(screen)
+    else:
+        screen = screen_run.latest()
+    next_review = nyse_calendar.next_rebalance_day(day + dt.timedelta(days=1))
+    px = dict((screen or {}).get("prices") or {})
+    px.update(closes)
+
+    for n in ("rules", "rules_ai"):
+        b = books[n]
+        orders, notes = [], []
+        if screen and (review_day or first[n]):
+            ranked = list(screen["ranked"])
+            if n == "rules_ai":
+                if deps.ai is None:
+                    notes.append("AI step not active yet: same picks as RULES")
+                else:
+                    ranked, vet_notes = deps.ai.vet(ranked, screen, b)
+                    notes.extend(vet_notes)
+            orders, chosen, why = rules.rebalance(b, ranked, info, px)
+            notes.extend(why)
+            if not any("postponed" in w for w in why):
+                state["first_build"][n] = True
+        if screen:
+            orders += [o for o in rules.valuation_exits(b, screen.get("eps_ttm") or {}, closes)
+                       if o["symbol"] not in {x["symbol"] for x in orders}]
+        trigger = "first_build" if first[n] else ("review" if review_day else "valuation")
+        ids, blocked = queue(deps, b, orders, info, screen, px, rate, trigger, next_review)
+        new = [deps.ledger.get(i) for i in ids]
+        title = {"first_build": "New signals: the first %d picks from the screen" % len(new),
+                 "review": "New signals: quarterly review"}.get(trigger, "New signals")
+        sections[n].append((title, [signals.buy_line(s) if s["action"] == "BUY" else signals.sell_line(s)
+                                    for s in new]))
+        sections[n].append(("Blocked by the risk check", blocked))
+        sections[n].append(("Notes", notes[:6]))
+
+    if deps.ai is None:
+        sections["ai_picks"].append(("Notes", ["AI step not active yet: AI PICKS holds cash"]))
+    else:
+        sections["ai_picks"].extend(deps.ai.evening(books["ai_picks"], day, px, rate, info, next_review))
+
+    if day.weekday() == 4:  # Friday: the week's score in every message, also proof the server is alive
+        for n, b in books.items():
+            value = b.value(closes) * rate
+            sections[n].append(("Week", ["Value %s vs start %s" % (signals.eur(value), signals.eur(b.cfg["budget_eur"]))]))
+
+    for n, b in books.items():
+        if n in SILENT:
+            continue
+        value_eur = b.value(closes) * rate
+        text = signals.portfolio_message(paths.LABELS[n], deps.now_utc, day, sections[n], value_eur,
+                                         b.cfg.get("budget_eur"), catch_up=catch_up)
+        if text:
+            msg_ids = deps.telegram.send_message(text)
+            for s in deps.ledger.find(portfolio=n, status="pending"):
+                if not s.get("message_ids"):
+                    deps.ledger.update(s["id"], message_ids=msg_ids)
+    state["done"]["evening"] = day.isoformat()
+    save_state(state)
+    return sections
+
+
+def run_morning(deps, day, state):
+    if deps.ai is not None:
+        deps.ai.morning(day)
+    state["done"]["morning"] = day.isoformat()
+    save_state(state)
+
+
+# ---------------------------------------------------------------- one cron tick
+
+def tick(deps, force=None):
+    state = load_state()
+    if force == "evening":
+        ny = nyse_calendar.to_new_york(deps.now_utc).date()
+        day = ny if nyse_calendar.is_trading_day(ny) else nyse_calendar.previous_trading_day(ny)
+        return {"evening": [run_evening(deps, day, state)]}
+    out = {}
+    m = morning_due(deps.now_utc, state) if force in (None, "morning") else None
+    if m or force == "morning":
+        run_morning(deps, m or nyse_calendar.to_new_york(deps.now_utc).date(), state)
+        out["morning"] = True
+    days = evening_days_due(deps.now_utc, state) if force is None else []
+    for i, d in enumerate(days):
+        out.setdefault("evening", []).append(run_evening(deps, d, state, catch_up=i < len(days) - 1))
+    return out
+
+
+def _log_to_file(msg):
+    paths.ensure_dir(paths.LOGS)
+    now = nyse_calendar.utc_now()
+    with open(os.path.join(paths.LOGS, "runner-%s.log" % now.strftime("%Y-%m")), "a", encoding="utf-8") as fh:
+        fh.write("%s %s\n" % (iso_z(now), msg))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Run whatever is due (cron calls this every 15 minutes).")
+    ap.add_argument("--init", action="store_true", help="create the three paper portfolios")
+    ap.add_argument("--budget-eur", type=float, default=3000, help="euros per paper portfolio (with --init)")
+    ap.add_argument("--eur-per-usd", type=float, help="exchange rate for --init (default: today's)")
+    ap.add_argument("--dry-run", action="store_true", help="print messages instead of sending them")
+    ap.add_argument("--force", choices=["morning", "evening"], help="run this window now")
+    ap.add_argument("--now", help="pretend it is this UTC time (ISO), for testing")
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--secrets", help="secrets file")
+    a = ap.parse_args(argv)
+    paths.ensure_dir(paths.STATE)
+    lock = open(os.path.join(paths.STATE, "runner.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0  # another run is still going
+    try:
+        secrets = secretstore.load(a.secrets, required=(secretstore.SEC_UA,))
+        web = net.Http(sec_user_agent=secrets[secretstore.SEC_UA])
+        if a.init:
+            rate = a.eur_per_usd or prices.eur_per_usd(web)
+            init(a.budget_eur, rate)
+            print("Created %s with %s each (rate %.4f EUR per USD)." % (", ".join(paths.PORTFOLIOS),
+                                                                       signals.eur(a.budget_eur), rate))
+            return 0
+        if a.status:
+            state = load_state()
+            print("done:", state.get("done"), "| first build:", state.get("first_build"))
+            for n in paths.PORTFOLIOS:
+                b = bookmod.Book(n)
+                print("%-9s cash $%.2f, %d positions, %d pending" % (n, b.cash, len(b.holdings()), len(b.pending)))
+            return 0
+        now = dt.datetime.fromisoformat(a.now.replace("Z", "+00:00")).replace(tzinfo=None) if a.now \
+            else nyse_calendar.utc_now()
+        tg = notify_telegram.DryRun() if a.dry_run else notify_telegram.from_secrets(a.secrets)
+        deps = Deps(web, tg, track.Ledger(), now, log=_log_to_file)
+        state = load_state()
+        try:
+            result = tick(deps, a.force)
+            if result:
+                _log_to_file("ran %s" % ", ".join(sorted(result)))
+        except Exception as e:  # report once a day, keep the details in the log
+            _log_to_file("ERROR %s\n%s" % (e, traceback.format_exc()))
+            today = nyse_calendar.to_new_york(now).date().isoformat()
+            state = load_state()
+            if state.get("errors", {}).get("last") != today:
+                state.setdefault("errors", {})["last"] = today
+                save_state(state)
+                tg.send_message("trading_agent: the run failed (%s). Details are in trader/logs/. "
+                                "It will retry every 15 minutes." % secretstore.redact(str(e)[:200], secrets))
+            return 1
+    except (secretstore.SecretsError, bookmod.BookError, universe.UniverseError) as e:
+        print("runner: %s" % e, file=sys.stderr)
+        return 1
+    finally:
+        lock.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
