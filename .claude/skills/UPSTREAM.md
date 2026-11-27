@@ -21,4 +21,4 @@ reason, and lands as its own commit.
 
 | File | Change | Why |
 |---|---|---|
-| (none yet) | | |
+| `trader-risk/check.py`, `trader-risk/SKILL.md` | Strict config validation (null, 0, NaN, strings and quoted booleans are errors); non-finite numbers never pass; prices older than `max_price_age_hours` and batches not created today are blocked; optional `max_order_pct`; `--now` flag | The audit found every one of these failed open (`tests/test_patch_risk.py`) |

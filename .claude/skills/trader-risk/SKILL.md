@@ -49,12 +49,14 @@ batch that is fine order by order but breaks a rule together is caught.
 | format | no symbol, side not buy or sell, both or neither of qty and notional, a notional order that is not market + day (Alpaca's rule), a limit order with no limit price |
 | asset | an option symbol while `allow_options` is false; crypto or anything that is not a US stock or ETF ticker |
 | blocked | the ticker is on the `blocked` list |
-| size | under `min_order_usd` or over `max_order_usd` |
+| size | under `min_order_usd` or over `max_order_usd` (or over `max_order_pct` of the account, when set) |
 | position | the stock would be over `max_position_pct` of the account after the fill |
 | cash | the buy would leave less than the cash buffer, or need margin (`allow_margin` false) |
 | short | a sell of more than you hold (`allow_short` false) |
 | duplicate | the same symbol and side twice in one batch, or already placed today |
 | daily limit | more than `max_orders_per_day` placed today |
+| stale | prices older than `max_price_age_hours` (default 96) by their `as_of` time, or a batch whose `created_at` is not today |
+| config | not a per-order check: a limit set to null, 0, NaN or a string, or a yes/no setting that is not true or false, stops the whole check (it fails closed, it never quietly turns a limit off) |
 
 Warnings do not block, but say them to the user: a LIVE account, a number
 sent as a number instead of a string, an advanced (bracket) order.

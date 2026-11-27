@@ -19,13 +19,20 @@ What blocks an order:
   asset         options (OCC symbols) unless "allow_options": true; crypto
                 and anything that is not a stock or ETF
   blocked       a ticker on your "blocked" list
-  size          under min_order_usd, over max_order_usd
+  size          under min_order_usd, over max_order_usd (or over max_order_pct
+                of the account, when that is set)
   position      the stock would be over max_position_pct of the account
   cash          the buy would dip into your cash buffer, or need margin
   short         selling more than you hold, unless "allow_short": true
   duplicate     the same symbol and side twice in this batch, or already
                 placed today (trader/state/broker.json)
   daily limit   more than max_orders_per_day orders placed today
+  stale         prices older than max_price_age_hours (default 96), or a
+                batch whose "created_at" is not today
+
+A malformed config (a limit set to null, 0, NaN or a string, a yes/no
+setting that is not true or false) stops the whole check: it fails closed
+instead of quietly switching a limit off.
 
 Exit code 0 when every order passes, 1 when any order is blocked.
 The verdicts go to trader/state/risk.json with a fingerprint of each order,
@@ -36,6 +43,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -44,7 +52,9 @@ DEFAULTS = {
     "budget": None, "cash_buffer_pct": 10, "max_position_pct": 25, "max_order_usd": 2000,
     "min_order_usd": 5, "max_orders_per_day": 10, "paper": True, "blocked": [],
     "allow_options": False, "allow_margin": False, "allow_short": False,
+    "max_order_pct": None, "max_price_age_hours": 96,
 }
+BOOL_KEYS = ("paper", "allow_options", "allow_margin", "allow_short")
 ALPACA_FIELDS = ("symbol", "side", "qty", "notional", "type", "time_in_force", "limit_price",
                  "stop_price", "trail_price", "trail_percent", "extended_hours", "client_order_id",
                  "order_class", "take_profit_limit_price", "stop_loss_stop_price",
@@ -80,10 +90,61 @@ def fingerprint(order):
 
 
 def _f(x):
+    """A finite float, or None (so "NaN" and "inf" never pass a number check)."""
+    if isinstance(x, bool):
+        return None
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
         return None
+    return v if math.isfinite(v) else None
+
+
+def validate_config(c):
+    """Raise RiskError listing every malformed limit. Missing keys keep their defaults; a limit written
+    as null, 0, NaN or a string is an error, never "no limit"."""
+    problems = []
+
+    def num(key, lo, hi, lo_ok, required=True):
+        if key not in c or (c[key] is None and not required):
+            return
+        v = c[key]
+        f = _f(v) if not isinstance(v, str) else None
+        if f is None:
+            problems.append("%s must be a number, got %r" % (key, v))
+        elif f < lo or (f == lo and not lo_ok) or f > hi:
+            problems.append("%s must be %s %s and at most %s, got %r"
+                            % (key, "at least" if lo_ok else "more than", _pct(lo), _pct(hi), v))
+
+    num("cash_buffer_pct", 0, 99, True)
+    num("max_position_pct", 0, 100, False)
+    num("max_order_usd", 0, 1e12, False)
+    num("max_order_pct", 0, 100, False, required=False)
+    num("min_order_usd", 0, 1e12, True)
+    num("max_price_age_hours", 0, 24 * 365, False)
+    if "max_orders_per_day" in c:
+        v = c["max_orders_per_day"]
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            problems.append("max_orders_per_day must be a whole number of at least 1, got %r" % (v,))
+    for k in BOOL_KEYS:
+        if k in c and not isinstance(c[k], bool):
+            problems.append("%s must be true or false (no quotes), got %r" % (k, c[k]))
+    b = c.get("blocked", [])
+    if not isinstance(b, list) or not all(isinstance(x, str) for x in b):
+        problems.append("blocked must be a list of tickers, got %r" % (b,))
+    if problems:
+        raise RiskError("config is not valid, nothing was checked: " + "; ".join(problems))
+
+
+def _parse_time(text):
+    """ISO time -> naive UTC datetime, or None."""
+    try:
+        t = datetime.datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is not None:
+        t = t.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return t
 
 
 def money(x):
@@ -130,13 +191,40 @@ def placed_today(state, today):
     return out
 
 
-def check(orders, cfg, portfolio=None, prices=None, state=None, today=None):
-    """Pure function. Returns {"results": [...], "pass": n, "block": n, "warnings": [...]}."""
+def check(orders, cfg, portfolio=None, prices=None, state=None, today=None,
+          prices_as_of=None, batch_created_at=None, now=None):
+    """Pure function. Returns {"results": [...], "pass": n, "block": n, "warnings": [...]}.
+    prices_as_of: when the prices were taken (ISO); batch_created_at: the orders file's "created_at";
+    now: naive UTC datetime for the price-age check (default: the real clock)."""
     c = dict(DEFAULTS)
     c.update(cfg or {})
-    prices = {str(k).upper(): float(v) for k, v in (prices or {}).items() if _f(v)}
+    validate_config(c)
+    prices = {str(k).upper(): _f(v) for k, v in (prices or {}).items() if _f(v)}
     today = today or datetime.date.today().isoformat()
     acct, top_warn = account(c, portfolio, prices)
+    start_total = acct["cash"] + sum(acct["values"].values())
+    caps = [float(c["max_order_usd"])]
+    if c.get("max_order_pct") is not None:
+        caps.append(start_total * float(c["max_order_pct"]) / 100.0)
+    order_cap = min(caps)
+    batch_reasons = []
+    if prices:
+        when = _parse_time(prices_as_of) if prices_as_of else None
+        if prices_as_of and when is None:
+            batch_reasons.append("stale: prices have an unreadable as_of time %r" % (prices_as_of,))
+        elif when is not None:
+            now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+            age = (now - when).total_seconds() / 3600.0
+            if age > float(c["max_price_age_hours"]):
+                batch_reasons.append("stale: prices are from %s, %.0f hours old (your limit is %s hours); "
+                                     "refresh them" % (prices_as_of, age, _pct(c["max_price_age_hours"])))
+        else:
+            top_warn.append("prices carry no as_of time, so their age can't be checked")
+    if batch_created_at:
+        created = str(batch_created_at)[:10]
+        if created != today:
+            batch_reasons.append("stale: this batch was created on %s, not today (%s); make a fresh one"
+                                 % (created, today))
     blocked = {str(b).upper() for b in c.get("blocked") or []}
     done_today = placed_today(state, today)
     count_today = len(done_today)
@@ -147,7 +235,7 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None):
         top_warn.append("LIVE account (\"paper\": false): these orders use real money")
 
     for i, o in enumerate(orders, 1):
-        reasons, warns = [], []
+        reasons, warns = list(batch_reasons), []
         sym = str(o.get("symbol", "")).strip().upper()
         side = str(o.get("side", "")).strip().lower()
         typ = str(o.get("type", "market")).strip().lower()
@@ -223,9 +311,9 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None):
             if value < float(c.get("min_order_usd") or 0) - CENT:
                 reasons.append("size: %s is under your %s minimum order"
                                % (money(value), money(c["min_order_usd"])))
-            if c.get("max_order_usd") and value > float(c["max_order_usd"]) + CENT:
+            if value > order_cap + CENT:
                 reasons.append("size: %s is over your %s max order"
-                               % (money(value), money(c["max_order_usd"])))
+                               % (money(value), money(order_cap)))
 
         # account effects, simulated in order
         cash = acct["cash"]
@@ -242,7 +330,7 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None):
                 reasons.append("cash: leaves %s cash, under your %s%% buffer of %s"
                                % (money(max(after_cash, 0)), _pct(c["cash_buffer_pct"]), money(buffer_usd)))
             pos_after = held_value + value
-            limit = total * float(c.get("max_position_pct") or 100) / 100.0
+            limit = total * float(c["max_position_pct"]) / 100.0
             if total > 0 and pos_after > limit + CENT:
                 reasons.append("position: %s would be %s, %.1f%% of the %s account, over your %s%% cap"
                                % (sym, money(pos_after), 100.0 * pos_after / total, money(total),
@@ -265,8 +353,8 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None):
         if key in placed_keys:
             reasons.append("duplicate: a %s %s was already placed today" % (side, sym))
         passed_so_far = sum(1 for r in results if r["verdict"] == "PASS")
-        cap_n = int(c.get("max_orders_per_day") or 0)
-        if cap_n and count_today + passed_so_far >= cap_n:
+        cap_n = int(c["max_orders_per_day"])
+        if count_today + passed_so_far >= cap_n:
             reasons.append("daily limit: %d placed today plus %d passed earlier in this batch, "
                            "your limit is %d a day" % (count_today, passed_so_far, cap_n))
         seen.add(key)
@@ -346,6 +434,7 @@ def main(argv=None):
     ap.add_argument("--prices", default="trader/prices.json")
     ap.add_argument("--state", default="trader/state/broker.json", help="what trader-broker placed today")
     ap.add_argument("--today", help="YYYY-MM-DD (default: today)")
+    ap.add_argument("--now", help="UTC time for the price-age check, ISO (default: the real clock)")
     ap.add_argument("--out", default="trader/state/risk.json", help="where the verdicts are recorded")
     ap.add_argument("--no-write", action="store_true", help="do not record the verdicts")
     ap.add_argument("--json", action="store_true")
@@ -360,7 +449,10 @@ def main(argv=None):
         pdoc = read_json(a.prices, "prices", required=False) or {}
         prices = pdoc.get("prices", pdoc) if isinstance(pdoc, dict) else {}
         state = read_json(a.state, "broker state", required=False)
-        res = check(orders, cfg, portfolio, prices, state, a.today)
+        now = _parse_time(a.now) if a.now else None
+        res = check(orders, cfg, portfolio, prices, state, a.today,
+                    prices_as_of=pdoc.get("as_of") if isinstance(pdoc, dict) else None,
+                    batch_created_at=doc.get("created_at") if isinstance(doc, dict) else None, now=now)
         if pdoc.get("as_of"):
             res["prices_as_of"] = pdoc["as_of"]
         if not a.no_write:
