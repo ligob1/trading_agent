@@ -94,6 +94,25 @@ cd trading_agent && claude                       # sign in with your claude.ai a
 Or in VS Code: Remote-SSH → `trader@<vps>` → open `/home/trader/trading_agent`. `CLAUDE.md` and `PLAN.md` give that
 session everything it needs.
 
+## The dashboard
+
+**https://trader.91-98-68-131.sslip.io**, user name `trader`. It shows four pages:
+- the portfolios against the S&P 500, with a chart;
+- positions with their stop levels;
+- every signal with its result;
+- the latest screen.
+
+It is read-only. The prices and results are refreshed by each evening run, and new signals appear at once.
+
+```bash
+ssh trader@<vps>
+cd trading_agent && python3 -m scripts.web --set-password     # once, or to change it (typed hidden)
+```
+
+Ten wrong passwords from one address lock that address out for 15 minutes. Cron keeps the server running. To switch
+it off, remove the `scripts.web` line with `crontab -e` and run `pkill -f "scripts.web --serve"`. Caddy forwards the
+address to it; a backup of the Caddy config from before is at `/etc/caddy/Caddyfile.before-trader-2026-11-27`.
+
 ## Asking the bot
 
 Send these to your bot in Telegram (it answers within 15 minutes, only you):
