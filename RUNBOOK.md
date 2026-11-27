@@ -3,11 +3,26 @@
 Everything here is paper trading: the system never touches your Trade Republic account. Replace `<vps>` with your
 server's address.
 
+**Status, 27 Nov 2026:** steps 2 to 5 were done for you over SSH. Cron runs every 15 minutes, and the first build was
+due that evening at 16:45 New York time. The bot token was kept as it is (your choice). Left: signing in to Claude
+Code on the server, for the AI steps (see "Claude Code on the VPS" below), then
+`python3 -m scripts.runner --enable-ai`.
+
+## The server is shared
+
+The runner keeps out of your other applications' way:
+- it runs at low CPU priority;
+- it is the first process the kernel stops if memory ever runs out;
+- it can't use more than 512 MB (it normally peaks near 100 MB).
+
+If memory runs short, the run fails and you get a Telegram error message, at most one a day. Heavy one-off jobs, like
+backtests, belong on your Mac, not on the server.
+
 ## 1. Telegram (5 min)
 
-1. The first token was pasted into a chat, so treat it as leaked: in Telegram open **@BotFather** → `/mybots` →
-   your bot → **API Token** → **Revoke current token**. Keep the new token; don't paste it anywhere.
-2. You'll type the new token into the setup script in step 4 (hidden input).
+1. If a bot token is ever pasted into a chat or a file, revoke it: in Telegram open **@BotFather** → `/mybots` →
+   your bot → **API Token** → **Revoke current token**, then run step 4's `setup_secrets` again.
+2. You type the token into the setup script in step 4 (hidden input), never anywhere else.
 
 ## 2. The `trader` user on the VPS (5 min, once)
 
@@ -52,6 +67,9 @@ python3 -m scripts.universe           # downloads the S&P 500 list (about 2 minu
 python3 -m scripts.runner --init --budget-eur 3000
 python3 -m scripts.runner --force evening --dry-run   # shows the first messages without sending them
 ```
+
+The first dry run takes about 10 minutes: it downloads every company's SEC filings once. Later runs reuse them for a
+day.
 
 `setup_secrets` asks you to send any message to your bot, then sends a test message back. Secrets are stored in
 `~/.config/trader/secrets.env`, readable only by `trader`.
