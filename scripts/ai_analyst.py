@@ -20,6 +20,11 @@ import os
 import shutil
 import subprocess
 
+try:
+    import resource
+except ImportError:  # pragma: no cover (not on Windows)
+    resource = None
+
 from . import collect, nyse_calendar, pack, paths, targets
 
 MIN_SELL_CONFIDENCE = 0.6
@@ -91,6 +96,19 @@ def validate(value, schema, where="$"):
     return out
 
 
+def _lift_memory_limit():
+    """In the Claude Code child process: undo the runner's own memory cap (Node reserves far more address space than
+    it uses, so the cap would break it). Must never raise: an error here would fail the whole AI call."""
+    if resource is None:
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if soft != hard:
+            resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
+    except (ValueError, OSError):
+        pass
+
+
 # ---------------------------------------------------------------- the Claude Code client
 
 class ClaudeCode:
@@ -110,7 +128,8 @@ class ClaudeCode:
         if self.model:
             cmd += ["--model", self.model]
         try:
-            proc = self.run(cmd, input=briefing, capture_output=True, text=True, timeout=self.timeout, cwd=self.workdir)
+            proc = self.run(cmd, input=briefing, capture_output=True, text=True, timeout=self.timeout, cwd=self.workdir,
+                            preexec_fn=_lift_memory_limit)
         except subprocess.TimeoutExpired:
             raise AIError("Claude took longer than %d s" % self.timeout)
         except OSError as e:

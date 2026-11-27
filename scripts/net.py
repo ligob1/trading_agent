@@ -108,7 +108,7 @@ class Http:
     def get_json(self, url, ttl=None):
         data = self.get(url, ttl)
         try:
-            return json.loads(data.decode("utf-8"))
+            return json.loads(data)  # bytes straight in: one copy fewer of a large document
         except ValueError:
             # a cached error page must not stick around
             try:

@@ -12,6 +12,7 @@ up when the server is back, for up to five trading days.
 """
 
 import argparse
+import atexit
 import datetime as dt
 import fcntl
 import os
@@ -23,6 +24,15 @@ import traceback
 from . import book as bookmod
 from . import (ai_analyst, alarm, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, report,
                rules, screen_run, secretstore, signals, track, universe)
+
+try:
+    import resource
+except ImportError:  # pragma: no cover
+    resource = None
+
+# A normal run peaks near 100 MB (one company's SEC facts at a time); the cap is the guard for the other
+# applications on the server.
+MEMORY_LIMIT_MB = int(os.environ.get("TRADER_MEMORY_LIMIT_MB", "512"))
 
 MORNING = dt.time(8, 30)
 EVENING = dt.time(16, 45)
@@ -453,6 +463,40 @@ def run_alarm(deps, state):
     return len(sent)
 
 
+def be_a_good_neighbour():
+    """Other applications share the server, so this process:
+    - runs at low CPU priority;
+    - is the first one the kernel kills if the server ever runs out of memory (oom_score_adj 1000; raising your
+      own score needs no rights), never someone else's service;
+    - can't grow past MEMORY_LIMIT_MB: a runaway allocation fails with MemoryError, which the runner reports.
+    Each step is best effort (macOS has no /proc and ignores the cap)."""
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+    if resource is not None and MEMORY_LIMIT_MB > 0:
+        try:
+            soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            cap = MEMORY_LIMIT_MB * 1024 * 1024
+            if hard == resource.RLIM_INFINITY or cap < hard:
+                resource.setrlimit(resource.RLIMIT_AS, (cap, hard))
+        except (ValueError, OSError):
+            pass
+
+
+def peak_memory_mb():
+    """This process's peak resident memory so far, in MB (None where unknown)."""
+    if resource is None:
+        return None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(peak / (1048576.0 if sys.platform == "darwin" else 1024.0))  # bytes on macOS, KB on Linux
+
+
 def use_scratch_copy():
     """Point the data at a throw-away copy of trader/ and journal/ (the download cache stays shared), so a dry run
     can't use up the first build or record anything."""
@@ -464,7 +508,8 @@ def use_scratch_copy():
                             ignore=shutil.ignore_patterns("cache", "logs", "briefings", "runner.lock"))
     paths.use_root(os.path.join(tmp, "trader"), os.path.join(tmp, "journal"))
     paths.CACHE = real_cache
-    print("Dry run in a scratch copy (%s): nothing is sent and nothing is saved." % tmp)
+    atexit.register(shutil.rmtree, tmp, True)
+    print("Dry run in a scratch copy (%s, removed at the end): nothing is sent and nothing is saved." % tmp)
     return tmp
 
 
@@ -480,6 +525,11 @@ def ai_check():
     except ai_analyst.AIError as e:
         return False, str(e)
     return bool(data.get("ok")), "answer: %r" % (data,)
+
+
+def _print_and_log(msg):
+    print(msg)
+    _log_to_file(msg)
 
 
 def _log_to_file(msg):
@@ -503,8 +553,11 @@ def main(argv=None):
     ap.add_argument("--disable-ai", action="store_true", help="switch the AI steps off")
     ap.add_argument("--secrets", help="secrets file")
     a = ap.parse_args(argv)
+    be_a_good_neighbour()
+    log = _log_to_file
     if a.dry_run:
         use_scratch_copy()
+        log = _print_and_log
     paths.ensure_dir(paths.STATE)
     lock = open(os.path.join(paths.STATE, "runner.lock"), "w")
     try:
@@ -547,15 +600,14 @@ def main(argv=None):
         tg = notify_telegram.DryRun() if a.dry_run else notify_telegram.from_secrets(a.secrets)
         ledger = track.Ledger()
         state = load_state()
-        ai = None if a.no_ai or not state.get("ai_enabled") else ai_analyst.make(web, ledger, {}, now,
-                                                                                 log=_log_to_file)
-        deps = Deps(web, tg, ledger, now, log=_log_to_file, ai=ai)
+        ai = None if a.no_ai or not state.get("ai_enabled") else ai_analyst.make(web, ledger, {}, now, log=log)
+        deps = Deps(web, tg, ledger, now, log=log, ai=ai)
         try:
             result = tick(deps, a.force)
             if result:
-                _log_to_file("ran %s" % ", ".join(sorted(result)))
+                log("ran %s (peak memory %s MB)" % (", ".join(sorted(result)), peak_memory_mb()))
         except Exception as e:  # report once a day, keep the details in the log
-            _log_to_file("ERROR %s\n%s" % (e, traceback.format_exc()))
+            log("ERROR %s (peak memory %s MB)\n%s" % (e, peak_memory_mb(), traceback.format_exc()))
             today = nyse_calendar.to_new_york(now).date().isoformat()
             state = load_state()
             if state.get("errors", {}).get("last") != today:

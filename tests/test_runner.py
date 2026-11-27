@@ -3,13 +3,16 @@
 import datetime as dt
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
+import weakref
 
-import _load  # noqa: F401
+import _load
 import fakes
 from scripts import book as bookmod
-from scripts import notify_telegram, nyse_calendar, paths, runner, track, universe
+from scripts import config, notify_telegram, nyse_calendar, paths, runner, screen_run, track, universe
 
 T = dt.datetime
 SAVED = {k: getattr(paths, k) for k in ("TRADER", "JOURNAL", "CACHE", "BRIEFINGS", "LOGS", "STATE")}
@@ -125,6 +128,87 @@ class DryRun(unittest.TestCase):
         self.assertEqual(runner.state_path(), real_state)
         self.assertFalse(runner.load_state()["first_build"]["rules"])                 # the real data is untouched
         self.assertEqual(track.Ledger().find(), [])
+
+
+class ScreenMemory(unittest.TestCase):
+    """The server is small and shared: holding every company's SEC facts (about 20 MB each parsed) once took it
+    down. The screen may hold one company's facts at a time."""
+
+    def test_one_companys_facts_at_a_time(self):
+        e2e = EndToEnd("test_first_build_then_fills")
+        e2e.setUp()
+        self.addCleanup(e2e.tearDown)
+
+        class Doc(dict):  # a dict that can be watched with a weak reference
+            pass
+
+        class Watching(fakes.FakeWeb):
+            def __init__(self, *args):
+                fakes.FakeWeb.__init__(self, *args)
+                self.docs, self.alive_max = [], 0
+
+            def get_json(self, url, ttl=None):
+                doc = fakes.FakeWeb.get_json(self, url, ttl)
+                if "companyfacts/CIK" not in url:
+                    return doc
+                self.docs = [r for r in self.docs if r() is not None]
+                self.alive_max = max(self.alive_max, len(self.docs))   # earlier documents still in memory
+                doc = Doc(doc)
+                self.docs.append(weakref.ref(doc))
+                return doc
+
+        web = Watching(e2e.web.facts, e2e.web.charts)
+        res = screen_run.run(web, universe.load(), config.load_rules(), dt.date(2026, 12, 9))
+        self.assertEqual(web.alive_max, 0, "earlier companies' SEC facts were still in memory")
+        self.assertEqual(len(res["ranked"]), 10)
+        self.assertGreater(sum("companyfacts" in u for u in web.calls), len(COMPANIES))   # pass 2 reads again
+
+
+class GoodNeighbour(unittest.TestCase):
+    """Each check runs in a child process, so the settings don't stick to the test run."""
+
+    def child(self, code):
+        out = subprocess.run([sys.executable, "-c", "import sys\nsys.path.insert(0, %r)\n%s" % (_load.REPO, code)],
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.split()
+
+    def linux_only(self):
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the kernel enforces these on Linux only")
+        if runner.MEMORY_LIMIT_MB <= 0:
+            self.skipTest("memory cap switched off with TRADER_MEMORY_LIMIT_MB")
+
+    def test_low_priority_first_to_go_and_capped(self):
+        nice, oom, soft = self.child(
+            "import os, resource\nfrom scripts import runner\nrunner.be_a_good_neighbour()\nprint(os.nice(0))\n"
+            "p = '/proc/self/oom_score_adj'\nprint(open(p).read().strip() if os.path.exists(p) else 'none')\n"
+            "print(resource.getrlimit(resource.RLIMIT_AS)[0])")
+        self.assertGreaterEqual(int(nice), 10)
+        self.linux_only()
+        self.assertEqual(oom, "1000")
+        self.assertEqual(int(soft), runner.MEMORY_LIMIT_MB * 1024 * 1024)
+
+    def test_a_runaway_allocation_fails_instead_of_eating_the_server(self):
+        self.linux_only()
+        (result,) = self.child(
+            "from scripts import runner\nrunner.be_a_good_neighbour()\ntry:\n"
+            "    b = bytearray(%d * 1048576)\n    print('allocated')\nexcept MemoryError:\n    print('refused')"
+            % (runner.MEMORY_LIMIT_MB + 64))
+        self.assertEqual(result, "refused")
+
+    def test_claude_code_runs_without_the_cap(self):
+        self.linux_only()
+        soft, hard = self.child(
+            "import subprocess, sys\nfrom scripts import ai_analyst, runner\nrunner.be_a_good_neighbour()\n"
+            "code = 'import resource; print(*resource.getrlimit(resource.RLIMIT_AS))'\n"
+            "print(subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,\n"
+            "                     preexec_fn=ai_analyst._lift_memory_limit).stdout)")
+        self.assertEqual(soft, hard)
+
+    def test_lifting_never_raises(self):
+        from scripts import ai_analyst
+        ai_analyst._lift_memory_limit()   # on macOS setrlimit(RLIMIT_AS) raises ValueError; this must not
 
 
 class Windows(unittest.TestCase):
