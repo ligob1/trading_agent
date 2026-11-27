@@ -73,6 +73,10 @@ def evening_days_due(now_utc, state):
         else nyse_calendar.previous_trading_day(today)
     done = state["done"].get("evening")
     if not done:
+        # The very first run: on a trading day, wait for its evening so the first build uses that day's close (the
+        # fills land on the same next close either way); otherwise do the last trading day now.
+        if nyse_calendar.is_trading_day(today) and ny.time() < EVENING:
+            return []
         return [latest]
     days, d = [], latest
     while d.isoformat() > done and len(days) < MAX_CATCH_UP:

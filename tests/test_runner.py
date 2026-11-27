@@ -102,10 +102,16 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(runner.load_state()["done"]["evening"], "2026-12-14")
 
     def test_nothing_runs_before_the_evening_window(self):
-        res, _ = self.tick(T(2026, 12, 9, 20, 0))                        # 15:00 New York: market still open
-        self.assertEqual(list(res), ["evening"])                         # first run ever does the last finished day
-        res, _ = self.tick(T(2026, 12, 9, 20, 10))
-        self.assertEqual(res, {})
+        res, _ = self.tick(T(2026, 12, 9, 20, 0))                        # 15:00 New York, the first run ever
+        self.assertEqual(res, {})                                        # waits for today's close, not yesterday's
+        res, lg = self.tick(T(2026, 12, 9, 21, 50))                      # 16:50
+        self.assertEqual(list(res), ["evening"])
+        self.assertEqual(runner.load_state()["done"]["evening"], "2026-12-09")
+
+    def test_a_first_run_on_a_weekend_does_the_last_trading_day(self):
+        res, _ = self.tick(T(2026, 12, 12, 15, 0))                       # Saturday
+        self.assertEqual(list(res), ["evening"])
+        self.assertEqual(runner.load_state()["done"]["evening"], "2026-12-11")
 
 
 class DryRun(unittest.TestCase):
