@@ -93,8 +93,13 @@ def load_metrics(path):
 
 
 def add_prices(rows, prices_path):
-    with open(prices_path, encoding="utf-8") as fh:
-        data = json.load(fh)
+    """Add price, pe and earnings_yield. `prices_path` is a prices.json path, or the parsed
+    document / a plain {ticker: price} dict."""
+    if isinstance(prices_path, dict):
+        data = prices_path
+    else:
+        with open(prices_path, encoding="utf-8") as fh:
+            data = json.load(fh)
     prices = {k.upper(): v for k, v in (data.get("prices", data) or {}).items()}
     for r in rows:
         p = to_number(prices.get(r["ticker"]))

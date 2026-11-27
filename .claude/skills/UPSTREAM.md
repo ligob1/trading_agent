@@ -22,3 +22,5 @@ reason, and lands as its own commit.
 | File | Change | Why |
 |---|---|---|
 | `trader-risk/check.py`, `trader-risk/SKILL.md` | Strict config validation (null, 0, NaN, strings and quoted booleans are errors); non-finite numbers never pass; prices older than `max_price_age_hours` and batches not created today are blocked; optional `max_order_pct`; `--now` flag | The audit found every one of these failed open (`tests/test_patch_risk.py`) |
+| `trader-rebalance/rebalance.py` | A full exit sells the exact holding rounded down (6 places), is marked `sell_all` and is never skipped as too small; optional `max_order_pct` cap | `fmt_qty` rounded full sales up, so the risk check blocked them as short sales (`tests/test_patch_rebalance.py`) |
+| `trader-screener/screen.py` | `add_prices()` also accepts a prices dict | The backtest feeds prices per date without files (`tests/test_patch_rebalance.py`) |

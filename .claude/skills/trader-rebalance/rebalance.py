@@ -22,8 +22,11 @@ The rules:
   sells first   sells are listed before buys, so the cash is there
   cash buffer   buys only spend cash above the buffer; if there is not
                 enough, every buy is scaled down by the same share
-  min / max     trades under min_order_usd are skipped; a trade over
-                max_order_usd is cut to the max (run it again after it fills)
+  min / max     trades under min_order_usd are skipped (a full exit never is);
+                a trade over max_order_usd, or over max_order_pct of the
+                account when that is set, is cut to the max (run it again
+                after it fills). A full exit sells the exact holding, rounded
+                down, and is marked "sell_all".
   untracked     holdings not in the targets are left alone and listed, unless
                 --sell-untracked
 
@@ -67,6 +70,17 @@ def money(x):
 
 def fmt_qty(x):
     s = ("%.4f" % float(x)).rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def floor_qty(x, places=6):
+    """Round DOWN to the ledger's precision, so a full sale never asks for more shares than are held."""
+    f = 10 ** places
+    return math.floor(float(x) * f + 1e-6) / f
+
+
+def fmt_qty_exact(x):
+    s = ("%.6f" % floor_qty(x)).rstrip("0").rstrip(".")
     return s or "0"
 
 
@@ -142,6 +156,9 @@ def plan(portfolio, prices, weights, cfg, band=None, sell_untracked=False):
     target = capped_targets(weights, total - buf, cap)
     whole = not c.get("fractional", True)
     min_o, max_o = float(c.get("min_order_usd") or 0), float(c.get("max_order_usd") or 0)
+    if c.get("max_order_pct"):
+        pct_cap = total * float(c["max_order_pct"]) / 100.0
+        max_o = min(max_o, pct_cap) if max_o else pct_cap
 
     rows, sells, buys, notes = [], [], [], []
     for t in need:
@@ -183,18 +200,21 @@ def plan(portfolio, prices, weights, cfg, band=None, sell_untracked=False):
             notes.append("%s sell cut to your %s max order; run again after it fills" % (s["ticker"], money(max_o)))
             usd = max_o
         if s["all"]:
-            qty = s["qty"]
+            qty = floor_qty(s["qty"])
         else:
             qty = usd / p
             qty = math.floor(qty + EPS) if whole else math.floor(qty * 10000 + EPS) / 10000.0
             qty = min(qty, held[s["ticker"]])
-        if qty <= EPS or qty * p < min_o - EPS:
+        if qty <= EPS or (qty * p < min_o - EPS and not s["all"]):
             notes.append("%s sell of %s is under your %s minimum order: skipped"
                          % (s["ticker"], money(qty * p), money(min_o)))
             continue
         cash_after += qty * p
-        orders.append({"symbol": s["ticker"], "side": "sell", "qty": fmt_qty(qty), "type": "market",
-                       "time_in_force": "day", "why": s["why"], "_usd": round(qty * p, 2)})
+        o = {"symbol": s["ticker"], "side": "sell", "qty": fmt_qty_exact(qty) if s["all"] else fmt_qty(qty),
+             "type": "market", "time_in_force": "day", "why": s["why"], "_usd": round(qty * p, 2)}
+        if s["all"]:
+            o["sell_all"] = True
+        orders.append(o)
 
     spendable = max(cash_after - buf, 0.0)
     want = sum(b["usd"] for b in buys)
