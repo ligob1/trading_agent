@@ -152,6 +152,15 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.get("/", method="POST")[0], 405)
         self.assertEqual(web.HOST, "127.0.0.1")                    # never on a public interface
 
+    def test_open_access_and_robots(self):
+        status, headers, body = web.respond("GET", "/", None, "1.2.3.4", web.OpenGate())
+        self.assertEqual(status, 200)
+        self.assertIn(b"RULES+AI", body)
+        self.assertEqual(headers["X-Robots-Tag"], "noindex, nofollow")
+        self.assertEqual(web.respond("POST", "/", None, "1.2.3.4", web.OpenGate())[0], 405)   # still read-only
+        status, _, body = web.respond("GET", "/robots.txt", None, "1.2.3.4", self.gate)
+        self.assertEqual((status, body), (200, b"User-agent: *\nDisallow: /\n"))
+
     def test_the_ledger_is_opened_read_only(self):
         data = web.Data()
         with self.assertRaises(Exception):

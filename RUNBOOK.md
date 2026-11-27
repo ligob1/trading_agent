@@ -96,7 +96,8 @@ session everything it needs.
 
 ## The dashboard
 
-**https://trader.91-98-68-131.sslip.io**, user name `trader`. It shows four pages:
+**https://trader.91-98-68-131.sslip.io**, no password (your choice: anyone with the address can view it; search
+engines are asked not to index it). It shows four pages:
 - the portfolios against the S&P 500, with a chart;
 - positions with their stop levels;
 - every signal with its result;
@@ -104,12 +105,9 @@ session everything it needs.
 
 It is read-only. The prices and results are refreshed by each evening run, and new signals appear at once.
 
-```bash
-ssh trader@<vps>
-cd trading_agent && python3 -m scripts.web --set-password     # once, or to change it (typed hidden)
-```
-
-Ten wrong passwords from one address lock that address out for 15 minutes. Cron keeps the server running. To switch
+To add a password later: `python3 -m scripts.web --set-password` on the server (typed hidden), remove `--open` from
+the `scripts.web` line with `crontab -e`, then `pkill -f "scripts.web --serve"` (cron restarts it within 5 minutes). Ten
+wrong passwords from one address then lock that address out for 15 minutes. Cron keeps the server running. To switch
 it off, remove the `scripts.web` line with `crontab -e` and run `pkill -f "scripts.web --serve"`. Caddy forwards the
 address to it; a backup of the Caddy config from before is at `/etc/caddy/Caddyfile.before-trader-2026-11-27`.
 

@@ -1,12 +1,13 @@
 """A read-only web dashboard: the three paper portfolios, open positions with their stops, every signal with its
 result, and the latest screen.
 
-    python3 -m scripts.web --set-password    # once: the password the browser asks for (typed hidden)
-    python3 -m scripts.web --serve           # what cron keeps running: 127.0.0.1:8765, behind Caddy's HTTPS
+    python3 -m scripts.web --serve --open    # what cron keeps running: no password (the owner's choice)
+    python3 -m scripts.web --serve           # with a password instead, set once with --set-password
     python3 -m scripts.web --snapshot        # refresh prices and results now (the evening run does it daily)
 
 The server only reads files: it makes no network requests, can't place or change anything, opens the ledger
-read-only and listens on 127.0.0.1 only. Caddy terminates HTTPS and forwards here. The password is checked here
+read-only and listens on 127.0.0.1 only. Caddy terminates HTTPS and forwards here. With --open anyone who has the
+address can view the pages (search engines are asked not to index them); without it the password is checked here
 (salted PBKDF2-SHA256 in the secrets file), with a lockout after repeated failures from one address. Prices and trade
 results come from trader/state/dashboard.json, written by the evening run; new signals show as soon as the ledger
 has them.
@@ -135,6 +136,13 @@ class Gate:
             self.failures[address] = mine + [now]
             self.sleep(1.0)
         return "unauthorized"
+
+
+class OpenGate:
+    """--open: no password; anyone with the address can view the read-only pages."""
+
+    def check(self, header, address):
+        return "ok"
 
 
 def set_password(getpass_fn=getpass.getpass, out=print, path=None):
@@ -663,7 +671,9 @@ def page_screen(data):
 HEADERS = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
                                       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-           "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+           "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+           "X-Robots-Tag": "noindex, nofollow"}
+ROBOTS = b"User-agent: *\nDisallow: /\n"
 
 
 def _plain(status, text, extra=None):
@@ -676,6 +686,8 @@ def respond(method, path, auth_header, address, gate, data_factory=Data):
     """(status, headers, body bytes) for one request."""
     if method not in ("GET", "HEAD"):
         return _plain(405, "This dashboard is read-only.", {"Allow": "GET, HEAD"})
+    if urllib.parse.urlsplit(path).path == "/robots.txt":
+        return 200, dict(HEADERS, **{"Content-Type": "text/plain; charset=utf-8"}), ROBOTS
     verdict = gate.check(auth_header, address)
     if verdict == "no_password":
         return _plain(503, "Set a password first, on the server: python3 -m scripts.web --set-password")
@@ -745,12 +757,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def serve(port=PORT):
+def serve(port=PORT, open_access=False):
     from . import runner
     runner.be_a_good_neighbour()
-    Handler.gate = Gate()
+    Handler.gate = OpenGate() if open_access else Gate()
     httpd = http.server.HTTPServer((HOST, port), Handler)
-    _log("dashboard on http://%s:%d (read-only)" % (HOST, port))
+    _log("dashboard on http://%s:%d (read-only, %s)" % (HOST, port, "no password" if open_access else "password"))
     httpd.serve_forever()
 
 
@@ -760,6 +772,7 @@ def main(argv=None):
     g.add_argument("--serve", action="store_true", help="run the server on 127.0.0.1 (cron keeps it running)")
     g.add_argument("--set-password", action="store_true", help="set the dashboard password (typed hidden)")
     g.add_argument("--snapshot", action="store_true", help="refresh prices and results now")
+    ap.add_argument("--open", action="store_true", help="with --serve: no password, anyone with the address can view")
     ap.add_argument("--port", type=int, default=PORT)
     a = ap.parse_args(argv)
     if a.set_password:
@@ -768,7 +781,7 @@ def main(argv=None):
         snap = snapshot_now()
         print("Snapshot saved: %d closes, %d buy results." % (len(snap["closes"]), len(snap["outcomes"])))
         return 0
-    serve(a.port)
+    serve(a.port, a.open)
     return 0
 
 
