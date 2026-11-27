@@ -1,0 +1,94 @@
+# Runbook — your part
+
+Everything here is paper trading: the system never touches your Trade Republic account. Replace `<vps>` with your
+server's address.
+
+## 1. Telegram (5 min)
+
+1. The first token was pasted into a chat, so treat it as leaked: in Telegram open **@BotFather** → `/mybots` →
+   your bot → **API Token** → **Revoke current token**. Keep the new token; don't paste it anywhere.
+2. You'll type the new token into the setup script in step 4 (hidden input).
+
+## 2. The `trader` user on the VPS (5 min, once)
+
+Log in with your usual admin account and run (leave out `sudo` if you are root):
+
+```bash
+sudo adduser --disabled-password --gecos "" trader
+sudo install -d -m 700 -o trader -g trader /home/trader/.ssh
+sudo cp ~/.ssh/authorized_keys /home/trader/.ssh/authorized_keys   # the keys you already log in with
+sudo chown trader:trader /home/trader/.ssh/authorized_keys
+sudo chmod 600 /home/trader/.ssh/authorized_keys
+```
+
+`trader` gets no admin rights, so the system can't touch your other applications. Check from your Mac:
+
+```bash
+ssh trader@<vps> 'python3 --version; df -h ~ | tail -1; date -u; crontab -l 2>/dev/null; echo ok'
+```
+
+It needs Python 3.8 or newer and about 3 GB free. Send me that output.
+
+## 3. Copy the code to the VPS (2 min)
+
+On your Mac:
+
+```bash
+cd ~/workspace/trading/trading_agent
+git bundle create /tmp/trading_agent.bundle build
+scp /tmp/trading_agent.bundle trader@<vps>:
+ssh trader@<vps> 'git clone -b build trading_agent.bundle trading_agent && cd trading_agent && python3 -m unittest discover -s tests 2>&1 | tail -1'
+```
+
+The last line must say `OK`.
+
+## 4. Secrets and portfolios (5 min)
+
+```bash
+ssh trader@<vps>
+cd trading_agent
+python3 -m scripts.setup_secrets      # SEC User-Agent ("Your Name you@example.com"), then the Telegram token
+python3 -m scripts.universe           # downloads the S&P 500 list (about 2 minutes)
+python3 -m scripts.runner --init --budget-eur 3000
+python3 -m scripts.runner --force evening --dry-run   # shows the first messages without sending them
+```
+
+`setup_secrets` asks you to send any message to your bot, then sends a test message back. Secrets are stored in
+`~/.config/trader/secrets.env`, readable only by `trader`.
+
+## 5. Switch it on
+
+```bash
+crontab -e     # as trader, then paste the two lines from scripts/crontab.txt
+```
+
+From then on the server runs by itself every weekday. Telegram messages arrive only when something happens, plus a
+summary every Friday evening. **No Friday message means something is wrong**: check `trader/logs/`.
+
+## Claude Code on the VPS (optional, for changes and questions)
+
+```bash
+ssh trader@<vps>
+curl -fsSL https://claude.ai/install.sh | bash   # Claude Code's official installer
+cd trading_agent && claude                       # sign in with your claude.ai account
+```
+
+Or in VS Code: Remote-SSH → `trader@<vps>` → open `/home/trader/trading_agent`. `CLAUDE.md` and `PLAN.md` give that
+session everything it needs.
+
+## Routine
+
+- **When a message arrives:** read it (about a minute). Nothing to place while it's paper.
+- **Every Friday:** the week's score arrives on its own.
+- **Backup (weekly, from your Mac):** `scp -r trader@<vps>:trading_agent/journal ~/trading_agent_backup/`
+- **To stop everything:** `crontab -r` as `trader` (positions and the track record stay on disk).
+
+## Dates
+
+| Date | What happens |
+|---|---|
+| first evening after step 5 | first build: about 10 picks each for RULES (silent) and RULES+AI |
+| 10 Mar 2027 | first quarterly review with frozen rules |
+| late Mar 2027 | decision on RULES with real money (only if the backtest and the paper run pass) |
+| 20 May 2027 | earliest real-money start for RULES |
+| ~Jun 2027 | earliest decision on the AI portfolios (at least 6 months of paper results) |
