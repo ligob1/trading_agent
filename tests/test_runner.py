@@ -94,7 +94,8 @@ class EndToEnd(unittest.TestCase):
         res, _ = self.tick(T(2026, 12, 14, 21, 50))                     # Monday; Friday the 11th was missed
         self.assertEqual(len(res["evening"]), 2)
         friday = [m for m in self.tg.sent if "11 Dec 2026" in m]
-        self.assertTrue(friday and "catching up" in friday[0] and "Value" in friday[0])
+        self.assertTrue(any("catching up" in m for m in friday))
+        self.assertTrue(any(m.startswith("<b>Scoreboard, 11 Dec 2026") for m in friday))   # the week's last session
         self.assertEqual(runner.load_state()["done"]["evening"], "2026-12-14")
 
     def test_nothing_runs_before_the_evening_window(self):

@@ -154,3 +154,30 @@ def credit_dividends(book, dividends, today):
         m["dividends_through"] = day
     book.save()
     return credited
+
+
+def apply_splits(book, splits, today):
+    """Stock splits for held positions: shares times the ratio, lots' share counts too (cost unchanged), entry and
+    stop divided by it, so Yahoo's split-adjusted prices keep matching. Each split is applied once.
+    splits: {ticker: [(iso date, ratio)]}. Returns [(ticker, date, ratio)]."""
+    day = today.isoformat()
+    done = []
+    for p in book.portfolio.get("positions", []):
+        t = p["ticker"].upper()
+        m = book.meta.setdefault(t, {})
+        applied = set(m.get("splits_applied") or [])
+        for when, ratio in splits.get(t, []):
+            if not ratio or ratio == 1 or when in applied or when > day or when <= (m.get("entry_date") or ""):
+                continue
+            p["shares"] = round(float(p["shares"]) * ratio, 6)
+            for lot in p.get("lots", []):
+                lot["shares"] = round(float(lot["shares"]) * ratio, 6)
+            for k in ("entry_price", "stop_price"):
+                if m.get(k):
+                    m[k] = round(m[k] / ratio, 4)
+            applied.add(when)
+            done.append((t, when, ratio))
+        m["splits_applied"] = sorted(applied)
+    if done:
+        book.save()
+    return done

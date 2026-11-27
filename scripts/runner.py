@@ -19,8 +19,8 @@ import sys
 import traceback
 
 from . import book as bookmod
-from . import (ai_analyst, alarm, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, rules,
-               screen_run, secretstore, signals, track, universe)
+from . import (ai_analyst, alarm, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, report,
+               rules, screen_run, secretstore, signals, track, universe)
 
 MORNING = dt.time(8, 30)
 EVENING = dt.time(16, 45)
@@ -100,8 +100,8 @@ def init(budget_eur, eur_per_usd):
 # ---------------------------------------------------------------- market data
 
 def market_data(deps, symbols, day):
-    """symbols: {book ticker: Yahoo symbol}. Returns (bars, dividends, closes, eur_per_usd by date)."""
-    bars, divs, closes = {}, {}, {}
+    """symbols: {book ticker: Yahoo symbol}. Returns (bars, dividends, closes, eur_per_usd by date, splits)."""
+    bars, divs, closes, splits = {}, {}, {}, {}
     start = day - dt.timedelta(days=14)
     for t, ysym in sorted(symbols.items()):
         try:
@@ -111,6 +111,7 @@ def market_data(deps, symbols, day):
             continue
         bars[t] = {b["date"]: b for b in h["bars"]}
         divs[t] = h["dividends"]
+        splits[t] = h["splits"]
         past = [b for b in h["bars"] if b["date"] <= day.isoformat()]
         if past:
             closes[t] = past[-1]["close"]
@@ -119,7 +120,7 @@ def market_data(deps, symbols, day):
     if not rates:
         raise prices.PriceError("no EUR/USD rate")
     rates["latest"] = rates[max(k for k in rates)]
-    return bars, divs, closes, rates
+    return bars, divs, closes, rates, splits
 
 
 # ---------------------------------------------------------------- signals
@@ -203,11 +204,14 @@ def run_evening(deps, day, state, catch_up=False):
         held |= set(b.holdings()) | b.pending_tickers()
     symbols = {t: (info.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t) for t in held}
     symbols["SPY"] = "SPY"
-    bars, divs, closes, rates = market_data(deps, symbols, day)
+    bars, divs, closes, rates, splits = market_data(deps, symbols, day)
     rate = rates["latest"]
     sections = {n: [] for n in books}
 
     for n, b in books.items():
+        split_notes = ["Split %s %g:1 on %s: shares, entry and stop adjusted" % (t, r, d)
+                       for t, d, r in paper_execute.apply_splits(b, splits, day)]
+        sections[n].append(("", split_notes))
         fills = paper_execute.execute_due(b, bars, rates, day, deps.ledger)
         stops = paper_execute.check_stops(b, bars, day, rates, deps.ledger, iso_z(deps.now_utc))
         credited = paper_execute.credit_dividends(b, divs, day)
@@ -265,10 +269,6 @@ def run_evening(deps, day, state, catch_up=False):
             sections[n].extend(ai_watch(deps, books[n], day, bars, px, rate, info, screen, next_review, state,
                                         review=review_day and n == "ai_picks"))
 
-    if day.weekday() == 4:  # Friday: the week's score in every message, also proof the server is alive
-        for n, b in books.items():
-            value = b.value(closes) * rate
-            sections[n].append(("Week", ["Value %s vs start %s" % (signals.eur(value), signals.eur(b.cfg["budget_eur"]))]))
 
     for n, b in books.items():
         if n in SILENT:
@@ -281,9 +281,40 @@ def run_evening(deps, day, state, catch_up=False):
             for s in deps.ledger.find(portfolio=n, status="pending"):
                 if not s.get("message_ids"):
                     deps.ledger.update(s["id"], message_ids=msg_ids)
+    report.record_values(day, books, closes, rate)
+    price_on = make_price_on(deps, info, closes, day)
+    if nyse_calendar.next_trading_day(day).isocalendar()[1] != day.isocalendar()[1]:
+        # the week's last session (Friday, or Thursday before Good Friday): the scoreboard, also proof of life
+        deps.telegram.send_message(report.scoreboard(deps.ledger, price_on, day), parse_mode="HTML")
+    last = state["done"].get("evening")
+    if last and last[:7] != day.isoformat()[:7]:  # first evening of a new month: every signal as CSV
+        path = report.export_csv(deps.ledger, os.path.join(paths.JOURNAL, "exports",
+                                                           "signals-%s.csv" % last[:7]))
+        deps.telegram.send_document(path, caption="All signals up to %s (opens in Excel or Numbers)" % last[:7])
     state["done"]["evening"] = day.isoformat()
     save_state(state)
     return sections
+
+
+def make_price_on(deps, info, closes, day):
+    """price_on(ticker, iso date or None) -> close on that day (or the last before it) from Yahoo, cached."""
+    cache = {}
+
+    def price_on(t, iso):
+        if iso is None and t in closes:
+            return closes[t]
+        iso = iso or day.isoformat()
+        if t not in cache:
+            try:
+                h = prices.history(deps.web, (info.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t),
+                                   day - dt.timedelta(days=500), day, ttl=6 * 3600)
+                cache[t] = {b["date"]: b["close"] for b in h["bars"]}
+            except (prices.PriceError, net.HttpError):
+                cache[t] = {}
+        hist = cache[t]
+        past = [d for d in hist if d <= iso]
+        return hist[max(past)] if past else None
+    return price_on
 
 
 def ai_watch(deps, b, day, bars, px, rate, info, screen, next_review, state, review=False, only=None):
@@ -321,7 +352,7 @@ def run_morning(deps, day, state):
         held |= set(b.holdings()) | b.pending_tickers()
     symbols = {t: (info.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t) for t in held}
     prev = nyse_calendar.previous_trading_day(day)
-    bars, _, closes, rates = market_data(deps, symbols, prev)
+    bars, _, closes, rates, _ = market_data(deps, symbols, prev)
     rate = rates["latest"]
     screen = screen_run.latest()
     next_review = nyse_calendar.next_rebalance_day(day)
@@ -362,8 +393,30 @@ def run_morning(deps, day, state):
 
 # ---------------------------------------------------------------- one cron tick
 
+def command_context(deps):
+    """What /report, /open and friends need, built only when a command arrives."""
+    books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS}
+    info = {u["ticker"]: u for u in universe.load()}
+    day = nyse_calendar.to_new_york(deps.now_utc).date()
+    held = set()
+    for b in books.values():
+        held |= set(b.holdings())
+    quotes, _ = prices.quotes(deps.web, sorted((info.get(t) or {}).get("yahoo") or t for t in held))
+    by_yahoo = {(info.get(t) or {}).get("yahoo") or t: t for t in held}
+    closes = {by_yahoo[k]: q["price"] for k, q in quotes.items() if k in by_yahoo}
+    rate = prices.eur_per_usd(deps.web)
+    return books, closes, rate, make_price_on(deps, info, closes, day)
+
+
 def tick(deps, force=None):
     state = load_state()
+    try:
+        if report.handle_commands(deps, state, lambda: command_context(deps),
+                                  nyse_calendar.to_new_york(deps.now_utc).date()):
+            save_state(state)
+    except Exception as e:  # a command must never stop the trading windows
+        deps.log("command handling failed: %s" % e)
+        save_state(state)
     if force == "evening":
         ny = nyse_calendar.to_new_york(deps.now_utc).date()
         day = ny if nyse_calendar.is_trading_day(ny) else nyse_calendar.previous_trading_day(ny)
