@@ -19,7 +19,7 @@ import sys
 import traceback
 
 from . import book as bookmod
-from . import (ai_analyst, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, rules,
+from . import (ai_analyst, alarm, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, rules,
                screen_run, secretstore, signals, track, universe)
 
 MORNING = dt.time(8, 30)
@@ -373,10 +373,29 @@ def tick(deps, force=None):
     if m or force == "morning":
         run_morning(deps, m or nyse_calendar.to_new_york(deps.now_utc).date(), state)
         out["morning"] = True
+    if force is None and alarm.in_hours(deps.now_utc):
+        n = run_alarm(deps, state)
+        if n:
+            out["alarm"] = n
     days = evening_days_due(deps.now_utc, state) if force is None else []
     for i, d in enumerate(days):
         out.setdefault("evening", []).append(run_evening(deps, d, state, catch_up=i < len(days) - 1))
     return out
+
+
+def run_alarm(deps, state):
+    """One news-alarm check during market hours (cheap when nothing is held). Returns messages sent."""
+    books = {n: bookmod.Book(n) for n in alarm.WATCHED}
+    if not any(b.holdings() for b in books.values()):
+        return 0
+    info = {u["ticker"]: u for u in universe.load()}
+    if deps.ai is not None:
+        deps.ai.info = info
+    rate = prices.eur_per_usd(deps.web)
+    day = nyse_calendar.to_new_york(deps.now_utc).date()
+    sent = alarm.run(deps, state, queue, books, info, rate, nyse_calendar.next_rebalance_day(day))
+    save_state(state)
+    return len(sent)
 
 
 def _log_to_file(msg):

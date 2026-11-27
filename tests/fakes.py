@@ -41,7 +41,9 @@ def chart(closes, splits=(), dividends=(), low_factor=0.98):
     for d, amount in dividends:
         ts = stamps[days.index(d)]
         events["dividends"][str(ts)] = {"date": ts, "amount": amount}
-    return {"chart": {"result": [{"meta": {"currency": "USD"}, "timestamp": stamps, "events": events,
+    meta = {"currency": "USD", "regularMarketPrice": closes[days[-1]], "regularMarketTime": stamps[-1],
+            "previousClose": closes[days[-2]] if len(days) > 1 else closes[days[-1]]}
+    return {"chart": {"result": [{"meta": meta, "timestamp": stamps, "events": events,
                                   "indicators": {"quote": [q], "adjclose": [{"adjclose": q["close"]}]}}],
                       "error": None}}
 
@@ -56,8 +58,9 @@ def rss(items):
 class FakeWeb:
     """Answers SEC company-facts, Yahoo chart and news URLs from dicts; counts requests."""
 
-    def __init__(self, facts, charts, news=None, daily_index=""):
+    def __init__(self, facts, charts, news=None, daily_index="", filings=None):
         self.facts, self.charts, self.calls = facts, charts, []
+        self.filings = filings or {}      # {10-digit CIK: Atom XML}
         self.news = news or {}            # {yahoo symbol: [(title, RFC 822 time, link)]}
         self.daily_index = daily_index
 
@@ -76,7 +79,8 @@ class FakeWeb:
             sym = url.split("s=")[1].split("&")[0]
             return rss(self.news.get(sym, []))
         if "browse-edgar" in url:
-            return '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+            cik = url.split("CIK=")[1].split("&")[0]
+            return self.filings.get(cik, '<feed xmlns="http://www.w3.org/2005/Atom"></feed>')
         if "daily-index" in url:
             return self.daily_index
         if "/v8/finance/chart/" in url:
@@ -88,3 +92,13 @@ class FakeWeb:
 
     def get(self, url, ttl=None):
         return self.get_text(url, ttl).encode("utf-8")
+
+
+def sec_feed(company, entries):
+    """EDGAR company Atom feed. entries: [(accession, form, "items 2.02 and 9.01", ISO time, link)]."""
+    body = "".join("<entry><content><accession-number>%s</accession-number><filing-type>%s</filing-type>"
+                   "<items-desc>%s</items-desc><form-name>Current report</form-name></content>"
+                   '<link href="%s"/><updated>%s</updated></entry>' % (acc, form, items, link, when)
+                   for acc, form, items, when, link in entries)
+    return ('<feed xmlns="http://www.w3.org/2005/Atom"><company-info><conformed-name>%s</conformed-name>'
+            "</company-info>%s</feed>" % (company, body))
