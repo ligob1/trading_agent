@@ -26,10 +26,14 @@ How the quarters are built:
   - Companies do not file a fourth-quarter 10-Q. The fourth quarter is the
     full year (10-K) minus the three quarters inside it, and it is marked
     "derived". Derived EPS is approximate: share counts change during a year.
-  - Revenue is read from the first concept a company uses of:
-    RevenueFromContractWithCustomerExcludingAssessedTax, Revenues,
-    RevenuesNetOfInterestExpense, SalesRevenueNet and a few more. Banks and
-    insurers report revenue differently; margins for them can be blank.
+  - Revenue for a quarter is the largest value among the total-revenue
+    concepts a company uses: RevenueFromContractWithCustomerExcludingAssessedTax,
+    Revenues, RevenuesNetOfInterestExpense, SalesRevenueNet and a few more.
+    Many companies tag only part of their revenue under the first one (a
+    REIT's fees, a bank's or an insurer's fee income) and the total under
+    Revenues. Revenue including excise taxes only fills quarters no total
+    covers. Banks and insurers report revenue differently; margins for them
+    can be blank.
 
 --metrics FILE merges one row per ticker into a JSON file the screener reads
 (TTM revenue and EPS, margins, growth). Offline: --offline DIR reads
@@ -70,6 +74,8 @@ CONCEPTS = {
     "eps_diluted": ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"],
 }
 FLOWS = ("revenue", "cost_of_revenue", "gross_profit", "operating_income", "net_income")
+# Counts excise taxes the company only passes on, so it is used only where no total-revenue concept has the quarter.
+REVENUE_GAP_ONLY = ("RevenueFromContractWithCustomerIncludingAssessedTax",)
 
 
 class FactsError(Exception):
@@ -193,20 +199,24 @@ def quarterly(facts, derive_q4=True):
 
 
 def series(companyfacts, key, derive_q4=True):
-    """Quarterly series for a metric, trying its concepts in order and filling gaps."""
+    """Quarterly series for a metric, trying its concepts in order and filling gaps.
+
+    Revenue takes, for each quarter, the largest of the total-revenue concepts (see the module help)."""
     unit = "USD/shares" if key == "eps_diluted" else "USD"
-    merged, used = {}, []
+    merged = {}
     for concept in CONCEPTS[key]:
         q = quarterly(facts_for(companyfacts, concept, unit), derive_q4)
-        if not q:
-            continue
-        added = False
         for end, v in q.items():
-            if end not in merged:
+            cur = merged.get(end)
+            if cur is None:
+                take = True
+            elif key == "revenue" and concept not in REVENUE_GAP_ONLY:
+                take = cur["concept"] in REVENUE_GAP_ONLY or v["value"] > cur["value"]
+            else:
+                take = False
+            if take:
                 merged[end] = dict(v, concept=concept)
-                added = True
-        if added:
-            used.append(concept)
+    used = [c for c in CONCEPTS[key] if any(v["concept"] == c for v in merged.values())]
     return merged, used
 
 
