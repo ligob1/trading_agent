@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+
+# Local Claude Code settings (may hold your SEC User-Agent)
+.claude/settings.local.json
+
+# Secrets never live in the repo (they are in ~/.config/trader/secrets.env)
+*.env
+secrets*
+
+# Re-creatable data: downloads, caches, AI briefings, logs
+trader/cache/
+trader/briefings/
+trader/logs/
+backtest/cache/
+
+# OS noise
+.DS_Store
