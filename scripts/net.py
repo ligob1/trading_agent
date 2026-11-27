@@ -69,7 +69,8 @@ class Http:
         path = self.cache_path(url)
         if ttl is not None and os.path.isfile(path) and time.time() - os.path.getmtime(path) < ttl:
             with open(path, "rb") as fh:
-                return fh.read()
+                raw = fh.read()
+            return gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
         host = urllib.parse.urlparse(url).netloc
         headers = self._headers(host)
         last_error = None
@@ -100,7 +101,7 @@ class Http:
         os.makedirs(self.cache_dir, exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "wb") as fh:
-            fh.write(data)
+            fh.write(gzip.compress(data, compresslevel=6))  # SEC company facts shrink about 10x
         os.replace(tmp, path)
         return data
 
