@@ -1,2 +1,2 @@
 PATH=/home/trader/.local/bin:/usr/local/bin:/usr/bin:/bin
-*/15 * * * * cd /home/trader/trading_agent && python3 -m scripts.runner >> trader/logs/cron.log 2>&1
+*/15 * * * * cd /home/trader/trading_agent && mkdir -p trader/logs && python3 -m scripts.runner >> trader/logs/cron.log 2>&1

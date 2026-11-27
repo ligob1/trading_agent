@@ -1,0 +1,49 @@
+{
+  "vet": {
+    "type": "object", "additionalProperties": false, "required": ["verdicts"],
+    "properties": {"verdicts": {"type": "array", "maxItems": 30, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ticker", "decision", "reason", "confidence", "sources"],
+      "properties": {
+        "ticker": {"type": "string", "maxLength": 8},
+        "decision": {"type": "string", "enum": ["approve", "veto"]},
+        "reason": {"type": "string", "maxLength": 400},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "sources": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 300}}}}}}
+  },
+  "watch": {
+    "type": "object", "additionalProperties": false, "required": ["verdicts"],
+    "properties": {"verdicts": {"type": "array", "maxItems": 30, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ticker", "decision", "thesis_broken", "category", "reason", "confidence", "sources"],
+      "properties": {
+        "ticker": {"type": "string", "maxLength": 8},
+        "decision": {"type": "string", "enum": ["hold", "sell"]},
+        "thesis_broken": {"type": "boolean"},
+        "category": {"type": "string", "enum": ["none", "results_or_guidance", "accounting", "legal_or_regulatory",
+                                                 "bankruptcy_risk", "takeover", "dividend_cut", "management",
+                                                 "exit_trigger_met", "other"]},
+        "reason": {"type": "string", "maxLength": 400},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "sources": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 300}}}}}}
+  },
+  "triage": {
+    "type": "object", "additionalProperties": false, "required": ["investigate"],
+    "properties": {"investigate": {"type": "array", "maxItems": 8, "items": {
+      "type": "object", "additionalProperties": false, "required": ["ticker", "why"],
+      "properties": {"ticker": {"type": "string", "maxLength": 8}, "why": {"type": "string", "maxLength": 200}}}}}
+  },
+  "decide": {
+    "type": "object", "additionalProperties": false, "required": ["decisions"],
+    "properties": {"decisions": {"type": "array", "maxItems": 8, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ticker", "action", "thesis", "exit_triggers", "confidence", "sources"],
+      "properties": {
+        "ticker": {"type": "string", "maxLength": 8},
+        "action": {"type": "string", "enum": ["buy", "sell", "hold"]},
+        "thesis": {"type": "string", "maxLength": 400},
+        "exit_triggers": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 160}},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "sources": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 300}}}}}}
+  }
+}

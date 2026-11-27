@@ -11,6 +11,9 @@ import os
 
 from . import config, engine, net, pack, paths, prices
 
+COMPACT = ("sector", "operating_margin", "net_margin", "revenue_growth_yoy", "eps_growth_yoy",
+           "eps_ttm", "period_end")
+
 
 def run(web, universe_rows, spec, day, facts_ttl=86400, price_ttl=6 * 3600, log=None):
     log = log or (lambda msg: None)
@@ -59,6 +62,7 @@ def run(web, universe_rows, spec, day, facts_ttl=86400, price_ttl=6 * 3600, log=
     log("screen %s: %d pass every rule" % (day, len(ranked)))
     return {"day": day.isoformat(), "ranked": ranked, "rules": spec.get("name"), "rules_version": spec.get("version"),
             "metrics": {r["ticker"]: r["metrics"] for r in second},
+            "universe_metrics": {r["ticker"]: {k: r.get(k) for k in COMPACT} for r in rows},
             "scores": {r["ticker"]: r.get("score") for r in second if r["passed"]},
             "fails": {r["ticker"]: r["fails"] for r in second if not r["passed"]},
             "prices": closes, "price_dates": close_dates, "eps_ttm": eps,

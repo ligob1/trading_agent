@@ -46,11 +46,20 @@ def chart(closes, splits=(), dividends=(), low_factor=0.98):
                       "error": None}}
 
 
-class FakeWeb:
-    """Answers SEC company-facts and Yahoo chart URLs from dicts; counts requests."""
+def rss(items):
+    """Yahoo headline RSS. items: [(title, RFC 822 time, link)]."""
+    body = "".join("<item><title>%s</title><link>%s</link><guid>%s</guid><pubDate>%s</pubDate>"
+                   "<description>%s</description></item>" % (t, l, l, when, t) for t, when, l in items)
+    return "<rss><channel>%s</channel></rss>" % body
 
-    def __init__(self, facts, charts):
+
+class FakeWeb:
+    """Answers SEC company-facts, Yahoo chart and news URLs from dicts; counts requests."""
+
+    def __init__(self, facts, charts, news=None, daily_index=""):
         self.facts, self.charts, self.calls = facts, charts, []
+        self.news = news or {}            # {yahoo symbol: [(title, RFC 822 time, link)]}
+        self.daily_index = daily_index
 
     def get_json(self, url, ttl=None):
         self.calls.append(url)
@@ -63,6 +72,13 @@ class FakeWeb:
 
     def get_text(self, url, ttl=None):
         self.calls.append(url)
+        if "feeds.finance.yahoo.com" in url:
+            sym = url.split("s=")[1].split("&")[0]
+            return rss(self.news.get(sym, []))
+        if "browse-edgar" in url:
+            return '<feed xmlns="http://www.w3.org/2005/Atom"></feed>'
+        if "daily-index" in url:
+            return self.daily_index
         if "/v8/finance/chart/" in url:
             sym = url.split("/v8/finance/chart/")[1].split("?")[0]
             if sym not in self.charts:

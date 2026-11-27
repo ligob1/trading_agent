@@ -19,13 +19,15 @@ import sys
 import traceback
 
 from . import book as bookmod
-from . import (config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, rules, screen_run,
-               secretstore, signals, track, universe)
+from . import (ai_analyst, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, rules,
+               screen_run, secretstore, signals, track, universe)
 
 MORNING = dt.time(8, 30)
 EVENING = dt.time(16, 45)
 MAX_CATCH_UP = 5
 SILENT = ("rules",)  # the control portfolio: in the track record, not in your Telegram
+AI_WATCHED = ("rules_ai", "ai_picks")
+AI_NEWS_LINE = "AI flags thesis-breaking news (you'll get a message)"
 
 
 class Deps:
@@ -85,7 +87,10 @@ def iso_z(t):
 def init(budget_eur, eur_per_usd):
     """Create the three paper portfolios (the same euro budget each) and the screen rules."""
     for name in paths.PORTFOLIOS:
-        bookmod.Book.create(name, config.portfolio_config(float(budget_eur) / float(eur_per_usd), budget_eur))
+        cfg = config.portfolio_config(float(budget_eur) / float(eur_per_usd), budget_eur)
+        if name == "ai_picks":
+            cfg["pe_exit"] = None  # its exits are the stop, the AI's own triggers and a broken thesis
+        bookmod.Book.create(name, cfg)
     config.load_rules()
     state = load_state()
     state["first_build"] = {n: False for n in paths.PORTFOLIOS}
@@ -149,12 +154,17 @@ def make_signal(deps, b, o, info, screen, prices_now, rate, trigger, review):
     price = prices_now.get(t)
     common = dict(created_at=iso_z(deps.now_utc), portfolio=b.name, trigger=trigger, ticker=t, isin=u.get("isin"),
                   name=(u.get("name") or t).title(), price_at_signal=price, status="pending")
+    ai = o.get("_ai") or {}
+    if ai:
+        common.update(sources=ai.get("sources") or [], ai_confidence=ai.get("confidence"))
     if o["side"] == "buy":
         amount = float(o["notional"])
+        extra = list(ai.get("exit_triggers") or []) + ([AI_NEWS_LINE] if b.name in AI_WATCHED else [])
         return deps.ledger.add(action="BUY", amount_usd=amount, amount_eur=round(amount * rate, 2),
                                stop_price=round(price * (1 - b.cfg["stop_loss_pct"] / 100.0), 4) if price else None,
-                               conditions=signals.buy_conditions(b.cfg, price, rate, review) if price else [],
-                               reasons=_buy_reasons(t, screen), **common)
+                               conditions=signals.buy_conditions(b.cfg, price, rate, review, extra) if price else [],
+                               reasons=("AI: " + ai["thesis"]) if ai.get("thesis") else _buy_reasons(t, screen),
+                               **common)
     qty = float(o["qty"])
     amount = o.get("_usd") or (qty * price if price else None)
     return deps.ledger.add(action="SELL_ALL" if o.get("sell_all") else "SELL", qty=qty, amount_usd=amount,
@@ -185,6 +195,8 @@ def run_evening(deps, day, state, catch_up=False):
     books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS}
     uni = universe.load()
     info = {u["ticker"]: u for u in uni}
+    if deps.ai is not None:
+        deps.ai.info = info
     spec = config.load_rules()
     held = set()
     for b in books.values():
@@ -227,7 +239,7 @@ def run_evening(deps, day, state, catch_up=False):
                 if deps.ai is None:
                     notes.append("AI step not active yet: same picks as RULES")
                 else:
-                    ranked, vet_notes = deps.ai.vet(ranked, screen, b)
+                    ranked, vet_notes = deps.ai.vet(ranked, screen, b, deps.now_utc - dt.timedelta(days=30))
                     notes.extend(vet_notes)
             orders, chosen, why = rules.rebalance(b, ranked, info, px)
             notes.extend(why)
@@ -249,7 +261,9 @@ def run_evening(deps, day, state, catch_up=False):
     if deps.ai is None:
         sections["ai_picks"].append(("Notes", ["AI step not active yet: AI PICKS holds cash"]))
     else:
-        sections["ai_picks"].extend(deps.ai.evening(books["ai_picks"], day, px, rate, info, next_review))
+        for n in AI_WATCHED:
+            sections[n].extend(ai_watch(deps, books[n], day, bars, px, rate, info, screen, next_review, state,
+                                        review=review_day and n == "ai_picks"))
 
     if day.weekday() == 4:  # Friday: the week's score in every message, also proof the server is alive
         for n, b in books.items():
@@ -272,11 +286,78 @@ def run_evening(deps, day, state, catch_up=False):
     return sections
 
 
+def ai_watch(deps, b, day, bars, px, rate, info, screen, next_review, state, review=False, only=None):
+    """The AI's look at a portfolio's holdings; sell signals go through the risk check. Returns sections."""
+    since = _since(state, b.name, deps.now_utc)
+    orders, notes = deps.ai.watch(b, day, bars, since, review=review, only=only,
+                                  metrics=(screen or {}).get("universe_metrics"))
+    ids, blocked = queue(deps, b, orders, info, screen, px, rate, "ai_watch", next_review)
+    state.setdefault("last_watch", {})[b.name] = iso_z(deps.now_utc)
+    new = [deps.ledger.get(i) for i in ids]
+    return [("AI: sell signals", [signals.sell_line(s) for s in new]), ("Blocked by the risk check", blocked),
+            ("AI notes", notes[:6])]
+
+
+def _since(state, name, now_utc):
+    last = (state.get("last_watch") or {}).get(name)
+    if last:
+        return dt.datetime.fromisoformat(last.replace("Z", "")) - dt.timedelta(minutes=5)
+    return now_utc - dt.timedelta(days=1)
+
+
 def run_morning(deps, day, state):
-    if deps.ai is not None:
-        deps.ai.morning(day)
+    """Before the open: the AI reads overnight news for AI-watched holdings and makes the AI PICKS decisions.
+    Signals fill at today's close."""
+    if deps.ai is None:
+        state["done"]["morning"] = day.isoformat()
+        save_state(state)
+        return {}
+    books = {n: bookmod.Book(n) for n in AI_WATCHED}
+    uni = universe.load()
+    info = {u["ticker"]: u for u in uni}
+    deps.ai.info = info
+    held = set()
+    for b in books.values():
+        held |= set(b.holdings()) | b.pending_tickers()
+    symbols = {t: (info.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t) for t in held}
+    prev = nyse_calendar.previous_trading_day(day)
+    bars, _, closes, rates = market_data(deps, symbols, prev)
+    rate = rates["latest"]
+    screen = screen_run.latest()
+    next_review = nyse_calendar.next_rebalance_day(day)
+    sections = {n: [] for n in books}
+    for n, b in books.items():
+        sections[n].extend(ai_watch(deps, b, prev, bars, closes, rate, info, screen, next_review, state))
+
+    def bars_for(t):
+        if t not in bars:
+            try:
+                h = prices.history(deps.web, (info.get(t) or {}).get("yahoo") or t, prev - dt.timedelta(days=40),
+                                   prev, ttl=3600)
+                bars[t] = {x["date"]: x for x in h["bars"]}
+            except (prices.PriceError, net.HttpError):
+                bars[t] = {}
+        return bars[t]
+
+    b = books["ai_picks"]
+    orders, notes = deps.ai.pick(b, prev, bars_for, closes, rate, screen, _since(state, "ai_picks_pick", deps.now_utc))
+    state.setdefault("last_watch", {})["ai_picks_pick"] = iso_z(deps.now_utc)
+    px = dict(closes)
+    ids, blocked = queue(deps, b, orders, info, screen, px, rate, "ai_pick", next_review)
+    new = [deps.ledger.get(i) for i in ids]
+    sections["ai_picks"] += [("AI: new signals", [signals.buy_line(s) if s["action"] == "BUY" else signals.sell_line(s)
+                                                 for s in new]),
+                             ("Blocked by the risk check", blocked), ("AI notes", notes[:6])]
+    for n, bk in books.items():
+        text = signals.portfolio_message(paths.LABELS[n], deps.now_utc, day, sections[n])
+        if text:
+            msg_ids = deps.telegram.send_message(text)
+            for s in deps.ledger.find(portfolio=n, status="pending"):
+                if not s.get("message_ids"):
+                    deps.ledger.update(s["id"], message_ids=msg_ids)
     state["done"]["morning"] = day.isoformat()
     save_state(state)
+    return sections
 
 
 # ---------------------------------------------------------------- one cron tick
@@ -314,6 +395,7 @@ def main(argv=None):
     ap.add_argument("--force", choices=["morning", "evening"], help="run this window now")
     ap.add_argument("--now", help="pretend it is this UTC time (ISO), for testing")
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--no-ai", action="store_true", help="skip the AI steps (rule-based signals only)")
     ap.add_argument("--secrets", help="secrets file")
     a = ap.parse_args(argv)
     paths.ensure_dir(paths.STATE)
@@ -341,7 +423,9 @@ def main(argv=None):
         now = dt.datetime.fromisoformat(a.now.replace("Z", "+00:00")).replace(tzinfo=None) if a.now \
             else nyse_calendar.utc_now()
         tg = notify_telegram.DryRun() if a.dry_run else notify_telegram.from_secrets(a.secrets)
-        deps = Deps(web, tg, track.Ledger(), now, log=_log_to_file)
+        ledger = track.Ledger()
+        ai = None if a.no_ai else ai_analyst.make(web, ledger, {}, now, log=_log_to_file)
+        deps = Deps(web, tg, ledger, now, log=_log_to_file, ai=ai)
         state = load_state()
         try:
             result = tick(deps, a.force)
