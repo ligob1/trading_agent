@@ -7,6 +7,10 @@ One code path for the live screen (as of today) and the backtest (as of any past
    prices: as-traded price over as-filed EPS breaks between a split and the next filing (NVDA in June 2024 shows
    a P/E near 7.6 instead of 76);
 3. run the pack's facts.analyse() and metrics_row() unchanged, then add the derived metrics the rules use.
+
+The one-off check compares net income with operating income over the same four quarters the P/E's EPS comes from:
+on the latest quarter alone, a gain two quarters back (FIS selling its Worldpay stake, Q1 2026) still lifted the
+twelve-month EPS to a P/E of 4.2 and ranked first.
 """
 
 import datetime as dt
@@ -57,6 +61,21 @@ def point_in_time(companyfacts, as_of, splits=()):
             "facts": {"us-gaap": out}}
 
 
+def ttm_net_minus_operating(result):
+    """Net minus operating margin over the latest four quarters, in points of revenue (None when the four quarters
+    aren't all there): above 0 means non-operating items such as asset sales lifted the twelve-month earnings."""
+    last4 = (result.get("rows") or [])[:4]
+    if len(last4) < 4 or any(r.get(k) is None for r in last4 for k in ("revenue", "operating_income", "net_income")):
+        return None
+    if (dt.date.fromisoformat(last4[0]["end"]) - dt.date.fromisoformat(last4[3]["end"])).days >= 300:
+        return None  # a quarter is missing in between
+    revenue = sum(r["revenue"] for r in last4)
+    if revenue <= 0:
+        return None
+    gap = sum(r["net_income"] for r in last4) - sum(r["operating_income"] for r in last4)
+    return round(100.0 * gap / revenue, 1)
+
+
 def metrics(companyfacts, as_of, ticker, splits=(), price=None):
     """One screener row as of `as_of` (the pack's metrics_row plus derived fields), or None when the filings
     known by then can't support one."""
@@ -68,6 +87,7 @@ def metrics(companyfacts, as_of, ticker, splits=(), price=None):
     row = facts.metrics_row(ticker, result)
     nm, om = row.get("net_margin"), row.get("operating_margin")
     row["net_minus_operating_margin"] = round(nm - om, 1) if nm is not None and om is not None else None
+    row["net_minus_operating_margin_ttm"] = ttm_net_minus_operating(result)
     end = row.get("period_end")
     day = as_of if isinstance(as_of, dt.date) else dt.date.fromisoformat(_iso(as_of)[:10])
     row["data_age_days"] = (day - dt.date.fromisoformat(end)).days if end else None

@@ -11,11 +11,11 @@ from . import paths
 
 RULES_SPEC = {
     "name": "Quality at a reasonable price",
-    "version": 1,
+    "version": 2,
     "rules": [
         {"metric": "eps_ttm", "op": ">", "value": 0},
         {"metric": "operating_margin", "op": ">=", "value": 15},
-        {"metric": "net_minus_operating_margin", "op": "<=", "value": 0},
+        {"metric": "net_minus_operating_margin_ttm", "op": "<=", "value": 0},
         {"metric": "revenue_growth_yoy", "op": ">=", "value": 0},
         {"metric": "data_age_days", "op": "<=", "value": 200},
         {"metric": "pe", "op": "between", "value": [4, 25]},
@@ -58,10 +58,12 @@ def rules_path():
 
 
 def load_rules():
-    """trader/rules.json (written from RULES_SPEC the first time)."""
+    """trader/rules.json: written from RULES_SPEC the first time, and again whenever RULES_SPEC has a higher version
+    (each version is explained in journal/decisions.md), so the server always screens with the rules in the code."""
     from . import pack
     path = rules_path()
-    if not os.path.isfile(path):
+    current = read_json(path)
+    if not isinstance(current, dict) or (current.get("version") or 0) < RULES_SPEC["version"]:
         write_json(path, RULES_SPEC)
     return pack.screen().load_rules(path)
 

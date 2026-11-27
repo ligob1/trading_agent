@@ -3,8 +3,11 @@ import json
 import os
 import unittest
 
+import tempfile
+
+import fakes
 from _load import FIX
-from scripts import engine, prices, targets
+from scripts import config, engine, paths, prices, targets
 
 D = dt.date.fromisoformat
 
@@ -85,6 +88,57 @@ class Splits(unittest.TestCase):
     def test_derived_metrics(self):
         row = engine.metrics(splitter(), D("2026-08-02"), "SPLT", splits=SPLITS)
         self.assertEqual(row["net_minus_operating_margin"], -5.0)  # 20% net vs 25% operating
+
+
+class OneOffs(unittest.TestCase):
+    """Rules v2: net income may not exceed operating income over the four quarters the P/E uses."""
+
+    def company(self, gain_quarter=None, gain=0.0):
+        cf = fakes.company_facts("0000000042", "Gains Corp", 5.0, 20.0, 15.0, 1.0)   # 20% operating, 15% net
+        if gain_quarter is not None:
+            cf["facts"]["us-gaap"]["NetIncomeLoss"]["units"]["USD"][gain_quarter]["val"] += gain
+        return cf
+
+    def test_a_gain_two_quarters_back_fails_the_twelve_month_check(self):
+        row = engine.metrics(self.company(gain_quarter=5, gain=900.0), D("2026-12-01"), "GAIN")   # Q1 2026
+        self.assertLessEqual(row["net_minus_operating_margin"], 0)           # the latest quarter looks clean
+        self.assertGreater(row["net_minus_operating_margin_ttm"], 0)         # the twelve months don't
+
+    def test_no_gain_passes(self):
+        row = engine.metrics(self.company(), D("2026-12-01"), "CLEAN")
+        self.assertEqual(row["net_minus_operating_margin_ttm"], -5.0)
+
+    def test_a_missing_quarter_gives_none(self):
+        cf = self.company()
+        for concept in ("Revenues", "OperatingIncomeLoss", "NetIncomeLoss"):
+            del cf["facts"]["us-gaap"][concept]["units"]["USD"][6]              # Q2 2026 never filed
+        row = engine.metrics(cf, D("2026-12-01"), "GAPPY")
+        self.assertIsNone(row["net_minus_operating_margin_ttm"])
+
+
+class RulesFile(unittest.TestCase):
+    def setUp(self):
+        self.saved = {k: getattr(paths, k) for k in ("TRADER", "JOURNAL", "CACHE", "BRIEFINGS", "LOGS", "STATE")}
+        root = tempfile.mkdtemp()
+        paths.use_root(os.path.join(root, "trader"), os.path.join(root, "journal"))
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(paths, k, v)
+
+    def test_an_older_version_on_disk_is_replaced(self):
+        old = dict(config.RULES_SPEC, version=1, rules=[{"metric": "eps_ttm", "op": ">", "value": 0}])
+        config.write_json(config.rules_path(), old)
+        config.load_rules()
+        self.assertEqual(config.read_json(config.rules_path())["version"], config.RULES_SPEC["version"])
+        self.assertIn("net_minus_operating_margin_ttm",
+                      [r["metric"] for r in config.read_json(config.rules_path())["rules"]])
+
+    def test_the_current_version_is_left_alone(self):
+        same = dict(config.RULES_SPEC, top=15)
+        config.write_json(config.rules_path(), same)
+        config.load_rules()
+        self.assertEqual(config.read_json(config.rules_path())["top"], 15)
 
 
 class Targets(unittest.TestCase):

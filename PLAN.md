@@ -164,6 +164,8 @@ Secrets: /home/trader/.config/trader/secrets.env (chmod 600): Telegram token + c
               {"metric": "revenue_growth_yoy", "order": "desc", "weight": 1}],
     "missing": "fail", "top": 20}
    ```
+   (The rules in force are `RULES_SPEC` in `scripts/config.py`; each later version and its reason is in
+   `journal/decisions.md`.)
    Portfolio rules (`targets.py`): one share class per company; keep a holding while it still passes and ranks top 20; max 3
    per sector; 10 names equal weight; empty slots stay cash.
 3. **`engine.py`:** facts filed before date D only (never `fy`/`fp`/`frame`) → `facts.analyse()`; per-share facts on today's

@@ -3,6 +3,23 @@
 Every change to the screen rules, the portfolio limits or the AI prompts goes here, with the date and the reason.
 A change to the screen rules voids the backtest pass until it is re-run.
 
+## 2026-11-27: screen version 2 and a revenue fix (after the first dry run, before the first build)
+
+The first dry run on real data ranked companies on numbers that were wrong. Both fixes came before any paper build
+and before the backtest, so no result is voided.
+
+- **Revenue** (`trader-analyst/facts.py`, listed in `.claude/skills/UPSTREAM.md`): a quarter's revenue is now the
+  largest of the total-revenue concepts. The first concept tried is only part of revenue for 26 companies (REITs,
+  insurers, banks): UDR showed $4M instead of $428M a quarter, a 7,720% operating margin.
+- **One-off rule** (RULES_SPEC v2): net income may not exceed operating income over the latest four quarters, the
+  same quarters the P/E uses (`net_minus_operating_margin_ttm`), instead of the latest quarter alone. A gain two
+  quarters back passed the old check but lifted the twelve-month EPS: FIS showed a P/E of 4.2 after selling its
+  Worldpay stake. 21 companies fail the new check and passed the old one, among them WDC (gains on its Sandisk
+  shares), AMZN and GOOGL (gains on equity stakes).
+- Not changed, but noted: the screen favours companies at a cyclical peak (in Nov 2026 the memory makers MU, SNDK and
+  WDC, whose revenue roughly tripled to quintupled in a year, and the refiners). The data are correct; whether the
+  rules should guard against this is for the backtest to show, not a guess now.
+
 ## 2026-11-27: version 1 (before any test)
 
 - **Screen "Quality at a reasonable price"** (`scripts/config.py` RULES_SPEC v1): EPS > 0, operating margin >= 15%,
