@@ -7,6 +7,7 @@ the messages, so you can ask about any of them with /signal S-0001.
 import json
 import os
 import sqlite3
+import urllib.parse
 import weakref
 
 from . import paths
@@ -24,17 +25,22 @@ ACTIONS = ("BUY", "SELL", "SELL_ALL", "HOLD_NOTE", "VETO")
 
 
 class Ledger:
-    def __init__(self, path=None):
+    def __init__(self, path=None, readonly=False):
+        """readonly=True (the dashboard): the file must exist and can't be created or changed through this object."""
         self.path = path or os.path.join(paths.JOURNAL, "signals.db")
-        folder = os.path.dirname(self.path)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        self.db = sqlite3.connect(self.path)
+        if readonly:
+            self.db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(self.path)), uri=True)
+        else:
+            folder = os.path.dirname(self.path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self._finalizer = weakref.finalize(self, self.db.close)  # closed even if close() is never called
-        self.db.execute("CREATE TABLE IF NOT EXISTS signals (%s)" % ", ".join("%s %s" % c for c in COLUMNS))
-        self.db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)")
-        self.db.commit()
+        if not readonly:
+            self.db.execute("CREATE TABLE IF NOT EXISTS signals (%s)" % ", ".join("%s %s" % c for c in COLUMNS))
+            self.db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER)")
+            self.db.commit()
 
     def close(self):
         self._finalizer()
