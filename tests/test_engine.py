@@ -108,12 +108,20 @@ class OneOffs(unittest.TestCase):
         row = engine.metrics(self.company(), D("2026-12-01"), "CLEAN")
         self.assertEqual(row["net_minus_operating_margin_ttm"], -5.0)
 
+    def test_operating_income_above_revenue_in_one_quarter(self):
+        cf = self.company()
+        cf["facts"]["us-gaap"]["OperatingIncomeLoss"]["units"]["USD"][7]["val"] = 1200.0   # Q3 2026, revenue 1050
+        row = engine.metrics(cf, D("2026-12-01"), "SOLD")
+        self.assertGreater(row["max_operating_margin_4q"], 100)
+        self.assertEqual(engine.metrics(self.company(), D("2026-12-01"), "PLAIN")["max_operating_margin_4q"], 20.0)
+
     def test_a_missing_quarter_gives_none(self):
         cf = self.company()
         for concept in ("Revenues", "OperatingIncomeLoss", "NetIncomeLoss"):
             del cf["facts"]["us-gaap"][concept]["units"]["USD"][6]              # Q2 2026 never filed
         row = engine.metrics(cf, D("2026-12-01"), "GAPPY")
         self.assertIsNone(row["net_minus_operating_margin_ttm"])
+        self.assertIsNone(row["max_operating_margin_4q"])
 
 
 class RulesFile(unittest.TestCase):

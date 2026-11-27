@@ -10,7 +10,8 @@ One code path for the live screen (as of today) and the backtest (as of any past
 
 The one-off check compares net income with operating income over the same four quarters the P/E's EPS comes from:
 on the latest quarter alone, a gain two quarters back (FIS selling its Worldpay stake, Q1 2026) still lifted the
-twelve-month EPS to a P/E of 4.2 and ranked first.
+twelve-month EPS to a P/E of 4.2 and ranked first. A gain booked inside operating income (Yum Brands selling a
+business, Q3 2026: operating income above revenue) shows up as a quarter with an operating margin above 100%.
 """
 
 import datetime as dt
@@ -61,14 +62,22 @@ def point_in_time(companyfacts, as_of, splits=()):
             "facts": {"us-gaap": out}}
 
 
-def ttm_net_minus_operating(result):
-    """Net minus operating margin over the latest four quarters, in points of revenue (None when the four quarters
-    aren't all there): above 0 means non-operating items such as asset sales lifted the twelve-month earnings."""
+def _last_four(result, keys):
+    """The latest four quarters (the ones the twelve-month EPS comes from) if each has `keys`, else None."""
     last4 = (result.get("rows") or [])[:4]
-    if len(last4) < 4 or any(r.get(k) is None for r in last4 for k in ("revenue", "operating_income", "net_income")):
+    if len(last4) < 4 or any(r.get(k) is None for r in last4 for k in keys):
         return None
     if (dt.date.fromisoformat(last4[0]["end"]) - dt.date.fromisoformat(last4[3]["end"])).days >= 300:
         return None  # a quarter is missing in between
+    return last4
+
+
+def ttm_net_minus_operating(result):
+    """Net minus operating margin over the latest four quarters, in points of revenue (None when the four quarters
+    aren't all there): above 0 means non-operating items such as asset sales lifted the twelve-month earnings."""
+    last4 = _last_four(result, ("revenue", "operating_income", "net_income"))
+    if last4 is None:
+        return None
     revenue = sum(r["revenue"] for r in last4)
     if revenue <= 0:
         return None
@@ -88,6 +97,8 @@ def metrics(companyfacts, as_of, ticker, splits=(), price=None):
     nm, om = row.get("net_margin"), row.get("operating_margin")
     row["net_minus_operating_margin"] = round(nm - om, 1) if nm is not None and om is not None else None
     row["net_minus_operating_margin_ttm"] = ttm_net_minus_operating(result)
+    last4 = _last_four(result, ("operating_margin",))
+    row["max_operating_margin_4q"] = max(r["operating_margin"] for r in last4) if last4 else None
     end = row.get("period_end")
     day = as_of if isinstance(as_of, dt.date) else dt.date.fromisoformat(_iso(as_of)[:10])
     row["data_age_days"] = (day - dt.date.fromisoformat(end)).days if end else None

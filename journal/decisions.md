@@ -16,6 +16,12 @@ and before the backtest, so no result is voided.
   quarters back passed the old check but lifted the twelve-month EPS: FIS showed a P/E of 4.2 after selling its
   Worldpay stake. 21 companies fail the new check and passed the old one, among them WDC (gains on its Sandisk
   shares), AMZN and GOOGL (gains on equity stakes).
+- **Operating income above revenue** (also v2, before its first use): no quarter among those four may have an
+  operating margin above 100% (`max_operating_margin_4q`). That only happens when a one-off gain is booked inside
+  operating income, which the net-versus-operating check can't see: Yum Brands, Q3 2026, $2,317M operating income
+  on $2,054M revenue. Of the 79 companies passing everything else, it removes Yum Brands only. A looser test
+  (one quarter above twice the median) was tried and dropped: it also flags seasonal and cyclical businesses
+  (Intuit's tax season, Carnival's summer, refiners).
 - Not changed, but noted: the screen favours companies at a cyclical peak (in Nov 2026 the memory makers MU, SNDK and
   WDC, whose revenue roughly tripled to quintupled in a year, and the refiners). The data are correct; whether the
   rules should guard against this is for the backtest to show, not a guess now.

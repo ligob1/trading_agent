@@ -16,6 +16,7 @@ RULES_SPEC = {
         {"metric": "eps_ttm", "op": ">", "value": 0},
         {"metric": "operating_margin", "op": ">=", "value": 15},
         {"metric": "net_minus_operating_margin_ttm", "op": "<=", "value": 0},
+        {"metric": "max_operating_margin_4q", "op": "<=", "value": 100},
         {"metric": "revenue_growth_yoy", "op": ">=", "value": 0},
         {"metric": "data_age_days", "op": "<=", "value": 200},
         {"metric": "pe", "op": "between", "value": [4, 25]},
