@@ -105,6 +105,28 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(res, {})
 
 
+class DryRun(unittest.TestCase):
+    def test_scratch_copy_leaves_the_real_data_alone(self):
+        e2e = EndToEnd("test_first_build_then_fills")
+        e2e.setUp()
+        self.addCleanup(e2e.tearDown)
+        real = {k: getattr(paths, k) for k in SAVED}
+        real_state = runner.state_path()
+        tmp = runner.use_scratch_copy()
+        try:
+            self.assertTrue(paths.TRADER.startswith(tmp))
+            self.assertEqual(paths.CACHE, real["CACHE"])                                # downloads stay shared
+            self.assertTrue(os.path.isfile(os.path.join(paths.TRADER, "universe.csv")))   # data was copied
+            runner.tick(runner.Deps(e2e.web, e2e.tg, track.Ledger(), T(2026, 12, 9, 21, 50)))
+            self.assertTrue(runner.load_state()["first_build"]["rules"])               # done in the copy
+        finally:
+            for k, v in real.items():
+                setattr(paths, k, v)
+        self.assertEqual(runner.state_path(), real_state)
+        self.assertFalse(runner.load_state()["first_build"]["rules"])                 # the real data is untouched
+        self.assertEqual(track.Ledger().find(), [])
+
+
 class Windows(unittest.TestCase):
     def test_evening_days_due(self):
         st = {"done": {"evening": "2026-12-09"}}

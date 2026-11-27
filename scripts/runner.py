@@ -15,7 +15,9 @@ import argparse
 import datetime as dt
 import fcntl
 import os
+import shutil
 import sys
+import tempfile
 import traceback
 
 from . import book as bookmod
@@ -451,6 +453,35 @@ def run_alarm(deps, state):
     return len(sent)
 
 
+def use_scratch_copy():
+    """Point the data at a throw-away copy of trader/ and journal/ (the download cache stays shared), so a dry run
+    can't use up the first build or record anything."""
+    real_cache = paths.CACHE
+    tmp = tempfile.mkdtemp(prefix="trader-dryrun-")
+    for src, name in ((paths.TRADER, "trader"), (paths.JOURNAL, "journal")):
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(tmp, name),
+                            ignore=shutil.ignore_patterns("cache", "logs", "briefings", "runner.lock"))
+    paths.use_root(os.path.join(tmp, "trader"), os.path.join(tmp, "journal"))
+    paths.CACHE = real_cache
+    print("Dry run in a scratch copy (%s): nothing is sent and nothing is saved." % tmp)
+    return tmp
+
+
+def ai_check():
+    """(ok, why): one tiny Claude Code call with a schema."""
+    client = ai_analyst.ClaudeCode()
+    if not client.available():
+        return False, "the claude command is not installed for this user"
+    try:
+        data, _ = client.ask("Answer only through the JSON schema.", "Reply with ok set to true.",
+                             {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"],
+                              "additionalProperties": False})
+    except ai_analyst.AIError as e:
+        return False, str(e)
+    return bool(data.get("ok")), "answer: %r" % (data,)
+
+
 def _log_to_file(msg):
     paths.ensure_dir(paths.LOGS)
     now = nyse_calendar.utc_now()
@@ -467,9 +498,13 @@ def main(argv=None):
     ap.add_argument("--force", choices=["morning", "evening"], help="run this window now")
     ap.add_argument("--now", help="pretend it is this UTC time (ISO), for testing")
     ap.add_argument("--status", action="store_true")
-    ap.add_argument("--no-ai", action="store_true", help="skip the AI steps (rule-based signals only)")
+    ap.add_argument("--no-ai", action="store_true", help="skip the AI steps for this run")
+    ap.add_argument("--enable-ai", action="store_true", help="test Claude Code once, then switch the AI steps on")
+    ap.add_argument("--disable-ai", action="store_true", help="switch the AI steps off")
     ap.add_argument("--secrets", help="secrets file")
     a = ap.parse_args(argv)
+    if a.dry_run:
+        use_scratch_copy()
     paths.ensure_dir(paths.STATE)
     lock = open(os.path.join(paths.STATE, "runner.lock"), "w")
     try:
@@ -485,6 +520,21 @@ def main(argv=None):
             print("Created %s with %s each (rate %.4f EUR per USD)." % (", ".join(paths.PORTFOLIOS),
                                                                        signals.eur(a.budget_eur), rate))
             return 0
+        if a.enable_ai or a.disable_ai:
+            state = load_state()
+            if a.disable_ai:
+                state["ai_enabled"] = False
+                save_state(state)
+                print("AI steps are off.")
+                return 0
+            ok, why = ai_check()
+            if not ok:
+                print("Claude Code is not ready: %s" % why, file=sys.stderr)
+                return 1
+            state["ai_enabled"] = True
+            save_state(state)
+            print("Claude Code answered; the AI steps are on.")
+            return 0
         if a.status:
             state = load_state()
             print("done:", state.get("done"), "| first build:", state.get("first_build"))
@@ -496,9 +546,10 @@ def main(argv=None):
             else nyse_calendar.utc_now()
         tg = notify_telegram.DryRun() if a.dry_run else notify_telegram.from_secrets(a.secrets)
         ledger = track.Ledger()
-        ai = None if a.no_ai else ai_analyst.make(web, ledger, {}, now, log=_log_to_file)
-        deps = Deps(web, tg, ledger, now, log=_log_to_file, ai=ai)
         state = load_state()
+        ai = None if a.no_ai or not state.get("ai_enabled") else ai_analyst.make(web, ledger, {}, now,
+                                                                                 log=_log_to_file)
+        deps = Deps(web, tg, ledger, now, log=_log_to_file, ai=ai)
         try:
             result = tick(deps, a.force)
             if result:
