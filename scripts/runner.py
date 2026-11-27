@@ -23,7 +23,7 @@ import traceback
 
 from . import book as bookmod
 from . import (ai_analyst, alarm, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, report,
-               rules, screen_run, secretstore, signals, track, universe, web)
+               rules, screen_run, secretstore, signals, track, universe)
 
 try:
     import resource
@@ -300,8 +300,9 @@ def run_evening(deps, day, state, catch_up=False):
     report.record_values(day, books, closes, rate)
     price_on = make_price_on(deps, info, closes, day)
     try:
+        from . import web  # imported here: not even a broken dashboard file can stop a trading window
         web.write_snapshot(deps.ledger, books, closes, rate, price_on, day, deps.now_utc)
-    except Exception as e:  # noqa: BLE001 (the dashboard must never stop a trading window)
+    except Exception as e:  # noqa: BLE001
         deps.log("dashboard snapshot failed: %s" % e)
     if nyse_calendar.next_trading_day(day).isocalendar()[1] != day.isocalendar()[1]:
         # the week's last session (Friday, or Thursday before Good Friday): the scoreboard, also proof of life
