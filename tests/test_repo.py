@@ -63,6 +63,17 @@ class Repo(unittest.TestCase):
             self.assertNotIn("—", text, rel)
             self.assertNotIn("jakeschincariol" + "@" + "gmail.com", text, rel)  # built, so this file passes too
 
+    def test_every_python_file_is_tracked_by_git(self):
+        """A too-broad .gitignore pattern once hid scripts/secretstore.py: tests passed here, failed on the server."""
+        import subprocess
+        repo = os.path.dirname(os.path.dirname(ROOT))
+        try:
+            out = subprocess.run(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--", "*.py"],
+                                 cwd=repo, capture_output=True, text=True, timeout=30).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            self.skipTest("git not available")
+        self.assertEqual([p for p in out if "__pycache__" not in p], [])
+
     def test_paper_trading_is_the_default(self):
         with open(os.path.join(ROOT, "trader-budget", "config.example.json")) as fh:
             cfg = json.load(fh)
