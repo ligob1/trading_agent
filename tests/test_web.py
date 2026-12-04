@@ -103,7 +103,7 @@ class Pages(unittest.TestCase):
     def test_the_evening_run_writes_the_snapshot(self):
         snap = config.read_json(web.snapshot_path())
         self.assertEqual(snap["day"], "2026-12-10")
-        self.assertEqual(len(snap["outcomes"]), 20)               # 10 RULES and 10 RULES+AI buys filled
+        self.assertEqual(len(snap["outcomes"]), 22)               # 10 RULES, 10 RULES+AI and 2 ETF buys filled
         self.assertIn("SPY", snap["closes"])
         self.assertIn("TA", snap["closes"])
 

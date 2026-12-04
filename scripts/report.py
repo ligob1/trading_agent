@@ -183,8 +183,9 @@ def open_positions(books, closes, rate):
             m = b.meta.get(t) or {}
             p, e = closes.get(t), m.get("entry_price")
             pl = ("%+.1f%%" % (100.0 * (p / e - 1))) if p and e else "n/a"
-            out.append("  %s %s · stop %s (≈ €%.2f) · since %s" % (t, pl, signals.usd(m.get("stop_price") or 0),
-                                                                (m.get("stop_price") or 0) * rate, m.get("entry_date")))
+            stop = m.get("stop_price")
+            stop_text = "stop %s (≈ €%.2f)" % (signals.usd(stop), stop * rate) if stop else "no stop (long-term hold)"
+            out.append("  %s %s · %s · since %s" % (t, pl, stop_text, m.get("entry_date")))
     return "\n".join(out) or "No open positions."
 
 

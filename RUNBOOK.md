@@ -111,6 +111,19 @@ wrong passwords from one address then lock that address out for 15 minutes. Cron
 it off, remove the `scripts.web` line with `crontab -e` and run `pkill -f "scripts.web --serve"`. Caddy forwards the
 address to it; a backup of the Caddy config from before is at `/etc/caddy/Caddyfile.before-trader-2026-11-27`.
 
+## The ETF plan
+
+A fourth paper portfolio, **ETF**, puts €3,000 into two index funds over 12 months and then holds them:
+
+| Fund | ISIN | Share |
+|---|---|---|
+| iShares Core S&P 500 UCITS ETF (Acc) | IE00B5BMR087 | half |
+| Vanguard FTSE All-World UCITS ETF (Acc) | IE00BK5BQT80 | half |
+
+A message comes on the first evening of each month for a year, with the two amounts. In Trade Republic you can set it
+up once as a savings plan (free, no €1 fee): search each ISIN, choose "Savings plan", the amount, monthly. After the 12th
+instalment it just holds: no stop, no sell signals. Why this way and not dip-buying: `journal/backtests/etf-plan.md`.
+
 ## Asking the bot
 
 Send these to your bot in Telegram (it answers within 15 minutes, only you):

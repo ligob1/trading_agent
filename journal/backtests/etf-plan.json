@@ -1,0 +1,50 @@
+{
+  "from": "2012-05-22",
+  "horizons": {
+    "3": {
+      "avg_return_pct": {
+        "DIPS": 31.6,
+        "LUMP": 40.1,
+        "MONTHLY": 33.5
+      },
+      "dips_beat_monthly_pct": 28.1,
+      "dips_best": [
+        "2020-03-02",
+        4.73
+      ],
+      "dips_vs_monthly_avg_pct": -1.39,
+      "dips_worst": [
+        "2012-06-01",
+        -6.18
+      ],
+      "first_start": "2012-06-01",
+      "last_start": "2023-12-01",
+      "lump_beat_monthly_pct": 78.4,
+      "lump_vs_monthly_avg_pct": 5.16,
+      "starts": 139
+    },
+    "5": {
+      "avg_return_pct": {
+        "DIPS": 61.3,
+        "LUMP": 73.4,
+        "MONTHLY": 64.4
+      },
+      "dips_beat_monthly_pct": 26.1,
+      "dips_best": [
+        "2020-03-02",
+        5.02
+      ],
+      "dips_vs_monthly_avg_pct": -1.96,
+      "dips_worst": [
+        "2012-06-01",
+        -7.13
+      ],
+      "first_start": "2012-06-01",
+      "last_start": "2021-12-01",
+      "lump_beat_monthly_pct": 80.9,
+      "lump_vs_monthly_avg_pct": 5.41,
+      "starts": 115
+    }
+  },
+  "to": "2026-12-03"
+}

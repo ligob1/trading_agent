@@ -1,4 +1,4 @@
-"""A read-only web dashboard: the three paper portfolios, open positions with their stops, every signal with its
+"""A read-only web dashboard: the paper portfolios, open positions with their stops, every signal with its
 result, and the latest screen.
 
     python3 -m scripts.web --serve --open    # what cron keeps running: no password (the owner's choice)
@@ -31,7 +31,7 @@ import traceback
 import urllib.parse
 
 from . import book as bookmod
-from . import config, nyse_calendar, paths, report, screen_run, secretstore, signals, track, universe
+from . import config, etf, nyse_calendar, paths, report, screen_run, secretstore, signals, track, universe
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("TRADER_WEB_PORT", "8765"))
@@ -43,10 +43,12 @@ LOCK_AFTER = 10            # failed logins from one address within LOCK_WINDOW s
 LOCK_WINDOW = 15 * 60
 REMEMBER = 12 * 3600       # a checked login is trusted this long (browsers resend it with every request)
 
-SERIES = (("rules", "RULES"), ("rules_ai", "RULES+AI"), ("ai_picks", "AI PICKS"), ("spy", "S&P 500"))
+# colours follow the entity: the ETF plan, added later, takes the palette's fifth slot and nobody else changes colour
+SERIES = (("rules", "RULES"), ("rules_ai", "RULES+AI"), ("ai_picks", "AI PICKS"), ("spy", "S&P 500"), ("etf", "ETF"))
 ROLES = {"rules": "The screen alone, the silent control (no messages).",
          "rules_ai": "The screen's picks, each checked by the AI; the AI watches the holdings.",
-         "ai_picks": "The AI's own picks from the S&P 500."}
+         "ai_picks": "The AI's own picks from the S&P 500.",
+         "etf": "Two index funds (S&P 500, All-World), bought in 12 monthly instalments, then held."}
 
 E = html.escape
 
@@ -213,6 +215,7 @@ class Data:
         self.state = config.read_json(os.path.join(paths.STATE, "runner.json"), {}) or {}
         try:
             self.info = {u["ticker"]: u for u in universe.load()}
+            self.info.update(etf.INFO)
         except (universe.UniverseError, OSError):
             self.info = {}
         self.outcomes = {o["id"]: o for o in self.snapshot.get("outcomes") or []}
@@ -284,7 +287,7 @@ def safe_link(url, text=None):
 # ---------------------------------------------------------------- the chart
 
 def return_series(values):
-    """{key: [(date, % since the start)]} for the three portfolios and the S&P 500, from values.csv rows."""
+    """{key: [(date, % since the start)]} for the portfolios and the S&P 500, from values.csv rows."""
     out = {}
     for n in paths.PORTFOLIOS:
         rows = [r for r in values if r["portfolio"] == n and _num(r["value_usd"])]
@@ -392,10 +395,10 @@ def chart(values):
 CSS = """
 :root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--base:#c2c2c2;
 --border:rgba(11,11,11,.10);--wash:rgba(11,11,11,.04);--good:#006c10;--bad:#dc3c3d;--link:#1b64be;
---s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600}
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
 --grid:#303030;--base:#474747;--border:rgba(255,255,255,.10);--wash:rgba(255,255,255,.05);--good:#53c556;--bad:#eb6263;
---link:#6aabf1;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05}}
+--link:#6aabf1;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:var(--link)}
@@ -429,15 +432,15 @@ dt{color:var(--ink2)}dd{margin:0}
 details{margin-top:10px}summary{cursor:pointer;color:var(--ink2)}
 .legend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:0 0 8px;color:var(--ink2);font-size:13px}
 .key{display:inline-block;width:16px;height:2px;border-radius:1px;margin-right:6px;vertical-align:middle}
-.key.s1{background:var(--s1)}.key.s2{background:var(--s2)}.key.s3{background:var(--s3)}.key.s4{background:var(--s4)}
+.key.s1{background:var(--s1)}.key.s2{background:var(--s2)}.key.s3{background:var(--s3)}.key.s4{background:var(--s4)}.key.s5{background:var(--s5)}
 .chart{width:100%;height:auto;display:block}
 .chart text{font:12px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink2);font-variant-numeric:tabular-nums}
 .chart text.end{fill:var(--ink);font-weight:600}.chart tspan.muted{fill:var(--ink2);font-weight:400}
 .chart .grid{stroke:var(--grid);stroke-width:1}.chart .base{stroke:var(--base);stroke-width:1}
 .chart .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.line.s1{stroke:var(--s1)}.line.s2{stroke:var(--s2)}.line.s3{stroke:var(--s3)}.line.s4{stroke:var(--s4)}
+.line.s1{stroke:var(--s1)}.line.s2{stroke:var(--s2)}.line.s3{stroke:var(--s3)}.line.s4{stroke:var(--s4)}.line.s5{stroke:var(--s5)}
 .chart .dot{stroke:var(--surface);stroke-width:2}
-.dot.s1{fill:var(--s1)}.dot.s2{fill:var(--s2)}.dot.s3{fill:var(--s3)}.dot.s4{fill:var(--s4)}
+.dot.s1{fill:var(--s1)}.dot.s2{fill:var(--s2)}.dot.s3{fill:var(--s3)}.dot.s4{fill:var(--s4)}.dot.s5{fill:var(--s5)}
 .col rect{fill:transparent}.col .hair{stroke:var(--base);stroke-width:1;opacity:0}.col:hover .hair{opacity:1}
 .chart.narrow{display:none}
 @media (max-width:640px){.chart.wide{display:none}.chart.narrow{display:block}.card .value{font-size:26px}}

@@ -44,6 +44,8 @@ class EndToEnd(unittest.TestCase):
                          "cik": cik, "sic": "3571", "sector": "Sector %d" % (i % 6), "spy_weight": 1.0})
         charts["SPY"] = fakes.chart({d: 600.0 for d in days})
         charts["EURUSD=X"] = fakes.chart({d: 1.0 / 0.92 for d in days})   # 0.92 euros per dollar
+        charts["CSPX.L"] = fakes.chart({d: 700.0 for d in days})           # the ETF plan's two funds
+        charts["VWRA.L"] = fakes.chart({d: 150.0 for d in days})
         universe.write(rows, {"stocks": len(rows)}, paths.TRADER)
         self.web = fakes.FakeWeb(facts, charts)
         self.out = io.StringIO()
@@ -69,7 +71,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len([s for s in buys if s["portfolio"] == "rules_ai"]), 10)
         self.assertNotIn("TK", {s["ticker"] for s in buys})              # P/E 40
         self.assertNotIn("TL", {s["ticker"] for s in buys})              # 10% margin
-        self.assertEqual(len(self.tg.sent), 2)                           # RULES stays silent
+        self.assertEqual(len(self.tg.sent), 3)                           # RULES stays silent; RULES+AI, AI PICKS, ETF
         msg = [m for m in self.tg.sent if m.startswith("[RULES+AI")][0]
         self.assertIn("SELL IF: price below", msg)
         self.assertIn("set this as a stop order in Trade Republic", msg)

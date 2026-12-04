@@ -17,8 +17,15 @@ class PriceError(Exception):
     pass
 
 
+EXCHANGE_SUFFIXES = (".L",)  # London listings (the ETF plan's funds) keep their dot
+
+
 def yahoo_symbol(ticker):
-    return ticker.strip().upper().replace(".", "-")
+    """Yahoo's spelling: share classes take a hyphen (BRK.B -> BRK-B); exchange suffixes stay (CSPX.L)."""
+    t = ticker.strip().upper()
+    if t.endswith(EXCHANGE_SUFFIXES):
+        return t
+    return t.replace(".", "-")
 
 
 def _ny_date(ts):

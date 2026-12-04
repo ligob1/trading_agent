@@ -31,6 +31,9 @@ def fee_usd(cfg, eur_per_usd):
 
 
 def stop_level(entry_price, cfg):
+    """The stop price, or None for a portfolio without a stop (the ETF plan)."""
+    if cfg.get("stop_loss_pct") is None and "stop_loss_pct" in cfg:
+        return None
     return round(float(entry_price) * (1 - float(cfg.get("stop_loss_pct", 20)) / 100.0), 4)
 
 
@@ -79,7 +82,7 @@ def execute_due(book, bars, eur_per_usd, today, ledger, max_late_days=5):
             else:
                 keep.append(o)
             continue
-        fee = fee_usd(book.cfg, _rate(eur_per_usd, due))
+        fee = 0.0 if o.get("savings_plan") else fee_usd(book.cfg, _rate(eur_per_usd, due))  # savings plans are free
         held = book.holdings().get(t, 0.0)
         if o["side"] == "buy":
             price = bar["close"] * (1 + slip)

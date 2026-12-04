@@ -3,6 +3,27 @@
 Every change to the screen rules, the portfolio limits or the AI prompts goes here, with the date and the reason.
 A change to the screen rules voids the backtest pass until it is re-run.
 
+## 2026-12-04: the ETF plan, and how the backtest runs
+
+- **ETF plan** (`scripts/etf.py`, a fourth paper portfolio "ETF", EUR 3,000): the owner asked for signals on when
+  and what to buy in ETFs for long-term holding. Funds: half each in iShares Core S&P 500 (CSPX, IE00B5BMR087) and
+  Vanguard FTSE All-World accumulating (VWRA, IE00BK5BQT80), the owner's choice of two core funds. Timing was tested
+  first (`python3 -m backtest.etf_plan`, journal/backtests/etf-plan.md; every month-start from June 2012, values 3
+  and 5 years on): all at once beat 12 monthly buys in about 80% of starts (+5.2% on average after 3 years); monthly
+  buys with a 20% reserve for dips of 10/20/30% lost to plain monthly buys in about 72% of starts (-1.4% on
+  average). The dip rule was agreed beforehand to stay only if it beat plain monthly buying, so it was dropped. Of
+  the two that remained the owner chose 12 monthly instalments, for a smoother start. Instalments run as a Trade
+  Republic savings plan (no fee); no stop and no sell signals, since selling in a fall is what a long-term holder
+  should not do.
+- **Backtest method** (`backtest/`, PLAN.md Phase 3): no QuantConnect trial; the live runner itself runs day by day on
+  point-in-time data (historical S&P 500 members, SEC filings, Yahoo prices). A holding whose prices stop is paid out
+  at its last close after 10 sessions (the plan said -30% where a price is missing; with the last close known, a
+  takeover pays about that, and -30% is used only when no price exists at all). The in-sample run (2012-2021) goes
+  first and its summary is committed before the run continues into the holdout (2022 on). The screen rules (v2) were
+  fixed before any backtest result was seen.
+- **AI replay**: the three portfolios with Claude (Opus 5.5, as on the server) from 1 Jul 2026, after its training
+  data ends, to 3 Dec 2026. It sees filings and prices but no headlines, so it is a weaker test than the live run.
+
 ## 2026-11-27: screen version 2 and a revenue fix (after the first dry run, before the first build)
 
 The first dry run on real data ranked companies on numbers that were wrong. Both fixes came before any paper build

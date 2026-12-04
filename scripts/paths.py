@@ -14,8 +14,8 @@ STATE = os.path.join(TRADER, "state")
 SECRETS = os.environ.get("TRADER_SECRETS") or os.path.join(
     os.path.expanduser("~"), ".config", "trader", "secrets.env")
 
-PORTFOLIOS = ("rules", "rules_ai", "ai_picks")
-LABELS = {"rules": "RULES", "rules_ai": "RULES+AI", "ai_picks": "AI PICKS"}
+PORTFOLIOS = ("rules", "rules_ai", "ai_picks", "etf")
+LABELS = {"rules": "RULES", "rules_ai": "RULES+AI", "ai_picks": "AI PICKS", "etf": "ETF"}
 
 
 def portfolio_dir(name):

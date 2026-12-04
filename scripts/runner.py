@@ -22,8 +22,8 @@ import tempfile
 import traceback
 
 from . import book as bookmod
-from . import (ai_analyst, alarm, config, net, notify_telegram, nyse_calendar, paper_execute, paths, prices, report,
-               rules, screen_run, secretstore, signals, track, universe)
+from . import (ai_analyst, alarm, config, etf, net, notify_telegram, nyse_calendar, paper_execute, paths, prices,
+               report, rules, screen_run, secretstore, signals, track, universe)
 
 try:
     import resource
@@ -101,15 +101,18 @@ def iso_z(t):
 # ---------------------------------------------------------------- setup
 
 def init(budget_eur, eur_per_usd):
-    """Create the three paper portfolios (the same euro budget each) and the screen rules."""
+    """Create the paper portfolios (the same euro budget each) and the screen rules."""
     for name in paths.PORTFOLIOS:
+        if name == etf.NAME:
+            etf.ensure_book(budget_eur, eur_per_usd)
+            continue
         cfg = config.portfolio_config(float(budget_eur) / float(eur_per_usd), budget_eur)
         if name == "ai_picks":
             cfg["pe_exit"] = None  # its exits are the stop, the AI's own triggers and a broken thesis
         bookmod.Book.create(name, cfg)
     config.load_rules()
     state = load_state()
-    state["first_build"] = {n: False for n in paths.PORTFOLIOS}
+    state["first_build"] = {n: False for n in paths.PORTFOLIOS if n != etf.NAME}
     save_state(state)
 
 
@@ -169,19 +172,25 @@ def make_signal(deps, b, o, info, screen, prices_now, rate, trigger, review):
     t = o["symbol"].upper()
     u = info.get(t) or {}
     price = prices_now.get(t)
+    name = u.get("name") if t in etf.INFO else (u.get("name") or t).title()  # fund names keep their spelling
     common = dict(created_at=iso_z(deps.now_utc), portfolio=b.name, trigger=trigger, ticker=t, isin=u.get("isin"),
-                  name=(u.get("name") or t).title(), price_at_signal=price, status="pending")
+                  name=name, price_at_signal=price, status="pending")
     ai = o.get("_ai") or {}
     if ai:
         common.update(sources=ai.get("sources") or [], ai_confidence=ai.get("confidence"))
     if o["side"] == "buy":
         amount = float(o["notional"])
         extra = list(ai.get("exit_triggers") or []) + ([AI_NEWS_LINE] if b.name in AI_WATCHED else [])
+        stop_pct = b.cfg.get("stop_loss_pct")
+        if o.get("savings_plan"):
+            reasons = o["why"]
+        else:
+            reasons = ("AI: " + ai["thesis"]) if ai.get("thesis") else _buy_reasons(t, screen)
         return deps.ledger.add(action="BUY", amount_usd=amount, amount_eur=round(amount * rate, 2),
-                               stop_price=round(price * (1 - b.cfg["stop_loss_pct"] / 100.0), 4) if price else None,
-                               conditions=signals.buy_conditions(b.cfg, price, rate, review, extra) if price else [],
-                               reasons=("AI: " + ai["thesis"]) if ai.get("thesis") else _buy_reasons(t, screen),
-                               **common)
+                               stop_price=round(price * (1 - stop_pct / 100.0), 4) if price and stop_pct else None,
+                               conditions=signals.buy_conditions(b.cfg, price, rate, review, extra)
+                               if price and stop_pct else [],
+                               reasons=reasons, **common)
     qty = float(o["qty"])
     amount = o.get("_usd") or (qty * price if price else None)
     return deps.ledger.add(action="SELL_ALL" if o.get("sell_all") else "SELL", qty=qty, amount_usd=amount,
@@ -208,10 +217,29 @@ def queue(deps, b, orders, info, screen, prices_now, rate, trigger, review):
 
 # ---------------------------------------------------------------- the evening window
 
+def ensure_etf_book(deps, day):
+    """Servers set up before the ETF plan existed get its book on their next evening, with the same euro budget."""
+    if etf.exists():
+        return
+    fx = prices.history(deps.web, "EURUSD=X", day - dt.timedelta(days=14), day, ttl=1800)
+    rules_cfg = bookmod.Book("rules").cfg
+    etf.ensure_book(rules_cfg.get("budget_eur") or 3000, 1.0 / fx["bars"][-1]["close"])
+    deps.log("created the ETF portfolio")
+
+
+def load_info():
+    """Index members plus the ETF plan's funds: {ticker: row}."""
+    info = {u["ticker"]: u for u in universe.load()}
+    info.update(etf.INFO)
+    return info
+
+
 def run_evening(deps, day, state, catch_up=False):
+    ensure_etf_book(deps, day)
     books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS}
     uni = universe.load()
     info = {u["ticker"]: u for u in uni}
+    info.update(etf.INFO)
     if deps.ai is not None:
         deps.ai.info = info
     spec = config.load_rules()
@@ -220,6 +248,8 @@ def run_evening(deps, day, state, catch_up=False):
         held |= set(b.holdings()) | b.pending_tickers()
     symbols = {t: (info.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t) for t in held}
     symbols["SPY"] = "SPY"
+    if not etf.complete(books[etf.NAME]):
+        symbols.update({f["ticker"]: f["yahoo"] for f in etf.FUNDS})  # an instalment may fall due tonight
     bars, divs, closes, rates, splits = market_data(deps, symbols, day)
     rate = rates["latest"]
     sections = {n: [] for n in books}
@@ -277,6 +307,20 @@ def run_evening(deps, day, state, catch_up=False):
                                     for s in new]))
         sections[n].append(("Blocked by the risk check", blocked))
         sections[n].append(("Notes", notes[:6]))
+
+    b = books[etf.NAME]
+    if etf.due(b, day):
+        first_instalment = etf.plan(b)["done"] == 0
+        ids, blocked = queue(deps, b, etf.orders(b), info, screen, px, rate, "savings_plan", next_review)
+        if ids:
+            etf.mark_done(b, day)
+        new = [deps.ledger.get(i) for i in ids]
+        sections[etf.NAME] += [
+            ("Savings plan: instalment %d of %d" % (etf.plan(b)["done"], b.cfg.get("instalments", etf.INSTALMENTS)),
+             [signals.buy_line(s) for s in new]),
+            ("Blocked by the risk check", blocked),
+            ("", [etf.SETUP_NOTE % signals.eur(new[0]["amount_eur"])] if first_instalment and new else []),
+            ("", ["Hold for the long term: no stop and no sell signals."] if new else [])]
 
     if deps.ai is None:
         sections["ai_picks"].append(("Notes", ["AI step not active yet: AI PICKS holds cash"]))
@@ -416,8 +460,8 @@ def run_morning(deps, day, state):
 
 def command_context(deps):
     """What /report, /open and friends need, built only when a command arrives."""
-    books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS}
-    info = {u["ticker"]: u for u in universe.load()}
+    books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS if n != etf.NAME or etf.exists()}
+    info = load_info()
     day = nyse_calendar.to_new_york(deps.now_utc).date()
     held = set()
     for b in books.values():
@@ -601,6 +645,9 @@ def main(argv=None):
             state = load_state()
             print("done:", state.get("done"), "| first build:", state.get("first_build"))
             for n in paths.PORTFOLIOS:
+                if n == etf.NAME and not etf.exists():
+                    print("%-9s not created yet (on the next evening run)" % n)
+                    continue
                 b = bookmod.Book(n)
                 print("%-9s cash $%.2f, %d positions, %d pending" % (n, b.cash, len(b.holdings()), len(b.pending)))
             return 0

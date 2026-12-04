@@ -90,7 +90,7 @@ class Track(unittest.TestCase):
         report.record_values(D("2026-12-10"), books, {"SPY": 600.0}, 0.92)
         report.record_values(D("2026-12-11"), books, {"SPY": 612.0}, 0.92)
         report.record_values(D("2026-12-11"), books, {"SPY": 612.0}, 0.92)   # a re-run replaces, not duplicates
-        self.assertEqual(len(report.read_values()), 6)
+        self.assertEqual(len(report.read_values()), 2 * len(paths.PORTFOLIOS))
         r = report.portfolio_returns()["rules"]
         self.assertAlmostEqual(r["spy_pct"], 2.0)
         self.assertAlmostEqual(r["excess_pts"], -2.0)                      # all cash vs a rising market

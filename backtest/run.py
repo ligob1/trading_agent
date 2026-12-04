@@ -197,7 +197,7 @@ def main(argv=None):
                 if ai:
                     calls, failures = calls + ai.calls, failures + ai.failures
             books = {n: bookmod.Book(n) for n in paths.PORTFOLIOS}
-            info = {u["ticker"]: u for u in universe.load()}
+            info = runner.load_info()
             settle_delisted(books, day, web, ledger, info, log)
             if day.month != nyse_calendar.next_trading_day(day).month:
                 vals = {r["portfolio"]: r["value_usd"] for r in summary.read_values() if r["date"] == day.isoformat()}
