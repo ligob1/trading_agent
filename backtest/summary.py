@@ -68,21 +68,38 @@ def stats(points):
             "max_drawdown_pct": round(dd, 1)}
 
 
-def trades(ledger, name):
+def price_on_factory(web):
+    """price_on(ticker, iso date) from Yahoo's split-adjusted closes as known today: both ends of a trade from the same
+    series, so a split while it was held can't fake a loss (the scoreboard's own rule, scripts/report.py)."""
+    cache = {}
+
+    def price_on(t, iso):
+        if t not in cache:
+            from scripts import etf, prices
+            chart = web.full_chart((etf.INFO.get(t) or {}).get("yahoo") or prices.yahoo_symbol(t))
+            q = ((chart or {}).get("res") or {}).get("indicators", {}).get("quote") or [{}]
+            cache[t] = sorted((d, c) for d, c in zip((chart or {}).get("dates") or [], q[0].get("close") or []) if c)
+        past = [c for d, c in cache[t] if iso is None or d <= iso]
+        return past[-1] if past else None
+    return price_on
+
+
+def trades(ledger, name, price_on):
     sigs = ledger.find(portfolio=name)
-    buys = {s["id"]: s for s in sigs if s["action"] == "BUY" and s["status"] == "filled"}
-    closed, by_trigger = [], {}
+    by_trigger = {}
     for s in sigs:
         if s["action"] in ("SELL", "SELL_ALL") and s["status"] == "filled":
             by_trigger[s["trigger"]] = by_trigger.get(s["trigger"], 0) + 1
-            b = buys.get(s["closes"])
-            if b and b["fill_price"] and s["fill_price"]:
-                closed.append(100.0 * (s["fill_price"] / b["fill_price"] - 1))
-    vetoes = sum(1 for s in sigs if s["action"] == "VETO")
-    out = {"buys": len(buys), "sells_by_reason": by_trigger, "closed": len(closed), "vetoes": vetoes}
+    outcomes = [o for o in report.buy_outcomes(ledger, price_on) if o["portfolio"] == name]
+    closed = [o for o in outcomes if not o["open"]]
+    out = {"buys": len(outcomes), "sells_by_reason": by_trigger, "closed": len(closed),
+           "vetoes": sum(1 for s in sigs if s["action"] == "VETO")}
     if closed:
-        out["win_rate_pct"] = round(100.0 * sum(1 for r in closed if r > 0) / len(closed), 1)
-        out["avg_closed_pct"] = round(sum(closed) / len(closed), 1)
+        out["win_rate_pct"] = round(100.0 * sum(1 for o in closed if o["return_pct"] > 0) / len(closed), 1)
+        out["avg_closed_pct"] = round(sum(o["return_pct"] for o in closed) / len(closed), 1)
+        vs = [o["excess_pts"] for o in closed if o["excess_pts"] is not None]
+        if vs:
+            out["beat_spy_pct"] = round(100.0 * sum(1 for x in vs if x > 0) / len(vs), 1)
     return out
 
 
@@ -113,19 +130,21 @@ def build(name, work, web, ledger):
     info = state.get("backtest") or {}
     benches = {sym: bench_series(web, sym) for sym, _ in BENCHMARKS}
     res = {"name": name, "run": info, "portfolios": {}, "coverage": coverage(work)}
+    price_on = price_on_factory(web)
     for n in paths.PORTFOLIOS:
         pts = series(rows, n)
         if len(pts) < 2:
             continue
         end = pts[-1][0]
         periods = {"full": (pts[0][0], end)}
+        if pts[0][0] < IN_SAMPLE_END:
+            periods["in_sample"] = (pts[0][0], min(IN_SAMPLE_END, end))
         if pts[0][0] < IN_SAMPLE_END < end:
-            periods["in_sample"] = (pts[0][0], IN_SAMPLE_END)
             periods["holdout"] = (IN_SAMPLE_END, end)
         avlv_start = min(benches["AVLV"]) if benches["AVLV"] else None
         if avlv_start and avlv_start > pts[0][0]:
             periods["since_avlv"] = (avlv_start, end)
-        p = {"periods": {}, "trades": trades(ledger, n)}
+        p = {"periods": {}, "trades": trades(ledger, n, price_on)}
         for key, (a, b) in periods.items():
             mine = window(pts, a, b)
             row = {"portfolio": stats(mine)}
@@ -199,10 +218,12 @@ def markdown(res):
                     "%s (%s to %s)" % (key.replace("_", " "), s["from"], s["to"]) if who == "portfolio" else "",
                     label, _fmt(s, "total_pct"), _fmt(s, "cagr_pct"), _fmt(s, "max_drawdown_pct")))
         t = p["trades"]
-        lines += ["", "Trades: %d buys; sells by reason %s; %d closed, win rate %s, average %s (price only)."
+        lines += ["", "Trades: %d buys; sells by reason %s; %d closed, win rate %s, average %s after costs "
+                  "(price only), %s beat the S&P 500 over their own holding period."
                   % (t["buys"], json.dumps(t["sells_by_reason"], sort_keys=True), t["closed"],
                      "%s%%" % t["win_rate_pct"] if "win_rate_pct" in t else "-",
-                     "%+.1f%%" % t["avg_closed_pct"] if "avg_closed_pct" in t else "-")]
+                     "%+.1f%%" % t["avg_closed_pct"] if "avg_closed_pct" in t else "-",
+                     "%s%%" % t["beat_spy_pct"] if "beat_spy_pct" in t else "-")]
         if t["vetoes"]:
             lines.append("AI vetoes: %d." % t["vetoes"])
         lines.append("")
