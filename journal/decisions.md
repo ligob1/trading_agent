@@ -3,6 +3,19 @@
 Every change to the screen rules, the portfolio limits or the AI prompts goes here, with the date and the reason.
 A change to the screen rules voids the backtest pass until it is re-run.
 
+## 2026-12-04: backtest verdict on RULES (journal/backtests/rules-2012*.md)
+
+- **RULES fails the plan's checks and gets no real money in March 2027.** With the -20% stop: 5.5% a year over
+  2012-2026 against 14.1% (SPY) and 12.3% (equal weight); 5.6% in-sample, 5.5% in the holdout. Without the stop (the
+  logged variant): 9.3% a year, the holdout alone 15.5% (ahead of SPY, RSP and AVLV), but 6.3% in-sample and a worst
+  fall of 48.9% (limit 35%). One good five-year stretch after a bad ten is not a pass.
+- The stop cost about 4 points a year over the whole run (81 stops in RULES, cash idle until the next review) and
+  saved 16 points of worst fall. Whether the paper portfolios keep it is the owner's call; noted here either way.
+- The paper portfolios keep running unchanged as the comparison for the AI portfolios. The plan's fallback for
+  money, an index savings plan, is the ETF plan started today.
+- Coverage: 448 of 497 index members usable in 2012, 502 of 505 by 2026; 17.8% of the companies passing the
+  no-price rules had no free price history (mostly later takeovers or delistings), so early years lean optimistic.
+
 ## 2026-12-04: the ETF plan, and how the backtest runs
 
 - **ETF plan** (`scripts/etf.py`, a fourth paper portfolio "ETF", EUR 3,000): the owner asked for signals on when
