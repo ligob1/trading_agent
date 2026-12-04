@@ -128,6 +128,15 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.get("/signal/S-9999")[0], 404)
         self.assertEqual(self.get("/nothing-here")[0], 404)
 
+    def test_the_overview_says_how_fresh_it_is_and_shows_the_etf_plan(self):
+        body = self.get("/")[2]
+        self.assertIn("as of the close of 10 Dec 2026", body)
+        self.assertIn("ETF savings plan", body)
+        self.assertIn("held for the long term", body)
+        import shutil
+        shutil.rmtree(paths.portfolio_dir("etf"))                      # a server set up before the plan existed
+        self.assertIn("Starts with the next evening run", self.get("/")[2])
+
     def test_untrusted_text_is_escaped_and_odd_links_are_not_links(self):
         sid = track.Ledger().add(action="VETO", portfolio="rules_ai", ticker="ZZ", status="shadow",
                                  name="<b>Evil Corp</b>", reasons="<script>alert(1)</script>",

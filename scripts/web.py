@@ -494,6 +494,10 @@ def page_overview(data):
     for n in paths.PORTFOLIOS:
         b = data.books.get(n)
         if b is None:
+            if n == "etf":
+                cards.append('<div class="card"><div class="label">%s</div><div class="muted small">%s</div>'
+                             '<div class="small">Starts with the next evening run: the first instalment, then one '
+                             'each month.</div></div>' % (E(paths.LABELS[n]), E(ROLES[n])))
             continue
         r = rets.get(n) or {}
         value = r.get("value_eur") or b.cfg.get("budget_eur")
@@ -515,6 +519,8 @@ def page_overview(data):
         per = ("too few to judge (%d of %d closed)" % (st["closed"], report.MIN_CLOSED)
                if st["closed"] < report.MIN_CLOSED else
                "%+.1f ± %.1f pts" % (st["excess_mean"], 2 * (st["excess_se"] or 0)))
+        if n == "etf":
+            per = "held for the long term: judged by its value against the S&P 500 above"
         score.append('<tr><td>%s</td><td class="num">%d</td><td class="num">%d</td><td class="num">%s</td>'
                      '<td>%s</td></tr>' % (E(paths.LABELS[n]), st["signals"], st["closed"],
                                            pct(st["win_pct"], signed=False), E(per)))
@@ -523,8 +529,13 @@ def page_overview(data):
                    % (shadow[2], pct(shadow[0]), (", approved buys %s" % pct(shadow[1])) if shadow[1] is not None
                       else "") if shadow else "")
     latest = "".join(_signal_row(s, data) for s in data.signals()[:10])
-    body = ('<h1>Paper portfolios</h1><p class="muted">Three ways of picking, side by side, each against the '
-            'S&amp;P 500 over the same days.</p><div class="cards">%s</div>'
+    last = max((r["date"] for r in data.values), default=None)
+    updated = ("Prices and results as of the close of %s. They update after each evening run (about 22:45 Berlin "
+               "on trading days); new signals appear at once." % signals.day_label(last)) if last else \
+        "Nothing yet: the first evening run fills this page."
+    body = ('<h1>Paper portfolios</h1><p class="muted">Three ways of picking stocks and an ETF savings plan, side by '
+            'side, each against the S&amp;P 500 over the same days.</p><p class="small muted">%s</p>'
+            '<div class="cards">%s</div>'
             '<section class="panel"><h2>Return since the start</h2>%s</section>'
             '<section class="panel"><h2>Track record</h2><div class="scroll"><table><thead><tr><th>Portfolio</th>'
             '<th class="num">Buys filled</th><th class="num">Closed</th><th class="num">Win rate</th>'
@@ -532,7 +543,7 @@ def page_overview(data):
             '<p class="small muted">± is about two standard errors: a gap smaller than that can be luck. A verdict '
             'needs at least %d closed trades.</p>%s</section>'
             '<section class="panel"><h2>Latest signals</h2>%s</section>'
-            % ("".join(cards), chart(data.values), "".join(score), report.MIN_CLOSED, shadow_note,
+            % (E(updated), "".join(cards), chart(data.values), "".join(score), report.MIN_CLOSED, shadow_note,
                ('<div class="scroll"><table>%s<tbody>%s</tbody></table></div><p class="small"><a href="/signals">'
                 'All signals</a></p>' % (SIGNAL_HEAD, latest)) if latest else '<p class="muted">No signals yet.</p>'))
     return layout("Overview", "/", body, data)
