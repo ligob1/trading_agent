@@ -99,7 +99,7 @@ class Http:
         else:
             raise last_error
         os.makedirs(self.cache_dir, exist_ok=True)
-        tmp = path + ".tmp"
+        tmp = "%s.%d.tmp" % (path, os.getpid())  # two processes sharing the cache never write the same file
         with open(tmp, "wb") as fh:
             fh.write(gzip.compress(data, compresslevel=6))  # SEC company facts shrink about 10x
         os.replace(tmp, path)
