@@ -127,7 +127,9 @@ def coverage(work):
 def build(name, work, web, ledger):
     rows = read_values()
     state = config.read_json(os.path.join(paths.STATE, "runner.json"), {})
-    info = state.get("backtest") or {}
+    info = dict(state.get("backtest") or {})
+    if rows:
+        info["end"] = max(r["date"] for r in rows)  # how far the run actually got
     benches = {sym: bench_series(web, sym) for sym, _ in BENCHMARKS}
     res = {"name": name, "run": info, "portfolios": {}, "coverage": coverage(work)}
     price_on = price_on_factory(web)

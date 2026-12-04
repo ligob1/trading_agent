@@ -115,6 +115,13 @@ def execute_due(book, bars, eur_per_usd, today, ledger, max_late_days=5):
     return events
 
 
+def day_low(bar):
+    """The day's low, unless it is a bad tick: Yahoo has lows like $1.00 on a day that opened at $246 and closed at
+    $237 (CSPX.L, 20 Mar 2020). A low under half of both the open and the close is taken as the lower of the two."""
+    floor = min(bar["open"], bar["close"])
+    return bar["low"] if bar["low"] >= 0.5 * floor else floor
+
+
 def check_stops(book, bars, today, eur_per_usd, ledger, now_iso):
     """Sell positions whose stop was reached today. Returns stop events (each already in the ledger)."""
     events = []
@@ -123,7 +130,7 @@ def check_stops(book, bars, today, eur_per_usd, ledger, now_iso):
         bar = (bars.get(t) or {}).get(day)
         stop = m.get("stop_price")
         qty = book.holdings().get(t, 0.0)
-        if not bar or not stop or qty <= 0 or bar["low"] > stop:
+        if not bar or not stop or qty <= 0 or day_low(bar) > stop:
             continue
         price = bar["open"] if bar["open"] < stop else stop
         fee = fee_usd(book.cfg, _rate(eur_per_usd, day))

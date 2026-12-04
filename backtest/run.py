@@ -167,7 +167,7 @@ def main(argv=None):
         fx = prices.history(web, "EURUSD=X", start - dt.timedelta(days=14), start)
         runner.init(a.budget_eur, 1.0 / fx["bars"][-1]["close"])
         if a.no_stop:
-            for n in paths.PORTFOLIOS:
+            for n in ("rules", "rules_ai", "ai_picks"):  # the ETF plan has no stop anyway
                 b = bookmod.Book(n)
                 config.write_json(b.path("config.json"), dict(b.cfg, stop_loss_pct=99))
         state = runner.load_state()
@@ -178,8 +178,11 @@ def main(argv=None):
         write_universe(members, start, work, log)
         first = start
     else:
-        done = runner.load_state()["done"].get("evening")
+        state = runner.load_state()
+        done = state["done"].get("evening")
         first = nyse_calendar.next_trading_day(dt.date.fromisoformat(done)) if done else start
+        state.setdefault("backtest", {})["end"] = end.isoformat()  # a resumed run may go further than planned
+        runner.save_state(state)
         log("resuming at %s" % first)
     client = PatientClient(ai_analyst.ClaudeCode(model=MODEL), log) if a.ai else None
     calls = failures = 0

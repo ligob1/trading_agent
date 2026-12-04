@@ -132,6 +132,13 @@ class Stops(unittest.TestCase):
                                        self.lg, "2026-12-14T21:45:00Z")
         self.assertEqual(ev, [])
 
+    def test_a_bad_tick_low_does_not_trigger_the_stop(self):
+        ev = paper_execute.check_stops(self.b, {"KO": {"2026-12-14": bar(99, 101, 1.0, 98)}}, D("2026-12-14"), RATE,
+                                       self.lg, "2026-12-14T21:45:00Z")              # Yahoo: low $1, close $98
+        self.assertEqual(ev, [])
+        self.assertEqual(paper_execute.day_low(bar(99, 101, 1.0, 98)), 98)
+        self.assertEqual(paper_execute.day_low(bar(99, 101, 60, 98)), 60)            # a real fall of 40% counts
+
 
 class Dividends(unittest.TestCase):
     def test_only_ex_dates_after_entry_are_credited(self):

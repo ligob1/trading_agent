@@ -6,7 +6,7 @@
     },
     {
       "check": "beats the equal-weight S&P 500 (RSP) 2022-now",
-      "pass": null
+      "pass": false
     },
     {
       "check": "beats the S&P 500 (SPY) over the whole run",
@@ -23,11 +23,11 @@
   ],
   "coverage": {
     "first_review_usable": "448 of 497",
-    "last_review_usable": "502 of 505",
-    "members_avg": 502,
-    "reviews": 40,
-    "screen_survivors_without_prices_pct": 17.8,
-    "usable_avg": 482
+    "last_review_usable": "502 of 503",
+    "members_avg": 503,
+    "reviews": 60,
+    "screen_survivors_without_prices_pct": 11.8,
+    "usable_avg": 488
   },
   "name": "rules-2012",
   "portfolios": {
@@ -35,24 +35,54 @@
       "periods": {
         "full": {
           "RSP": {
-            "cagr_pct": 14.47,
+            "cagr_pct": 12.29,
             "from": "2012-03-12",
             "max_drawdown_pct": 39.0,
-            "to": "2021-12-31",
-            "total_pct": 276.3
+            "to": "2026-12-03",
+            "total_pct": 451.1
           },
           "SPY": {
-            "cagr_pct": 15.71,
+            "cagr_pct": 14.05,
             "from": "2012-03-12",
             "max_drawdown_pct": 33.7,
-            "to": "2021-12-31",
-            "total_pct": 318.1
+            "to": "2026-12-03",
+            "total_pct": 593.3
           },
           "portfolio": {
             "cagr_pct": 0.0,
             "from": "2012-03-12",
             "max_drawdown_pct": 0.0,
-            "to": "2021-12-31",
+            "to": "2026-12-03",
+            "total_pct": 0.0
+          }
+        },
+        "holdout": {
+          "AVLV": {
+            "cagr_pct": 13.17,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 83.8
+          },
+          "RSP": {
+            "cagr_pct": 8.06,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 46.5
+          },
+          "SPY": {
+            "cagr_pct": 10.82,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 65.8
+          },
+          "portfolio": {
+            "cagr_pct": 0.0,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 0.0,
+            "to": "2026-12-03",
             "total_pct": 0.0
           }
         },
@@ -81,31 +111,31 @@
         },
         "since_avlv": {
           "AVLV": {
-            "cagr_pct": 23.62,
+            "cagr_pct": 13.69,
             "from": "2021-09-23",
-            "max_drawdown_pct": 5.0,
-            "to": "2021-12-31",
-            "total_pct": 5.9
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 94.7
           },
           "RSP": {
-            "cagr_pct": 25.31,
+            "cagr_pct": 8.9,
             "from": "2021-09-23",
-            "max_drawdown_pct": 6.5,
-            "to": "2021-12-31",
-            "total_pct": 6.3
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 55.7
           },
           "SPY": {
-            "cagr_pct": 30.79,
+            "cagr_pct": 11.78,
             "from": "2021-09-23",
-            "max_drawdown_pct": 4.1,
-            "to": "2021-12-31",
-            "total_pct": 7.5
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 78.3
           },
           "portfolio": {
             "cagr_pct": 0.0,
             "from": "2021-09-23",
             "max_drawdown_pct": 0.0,
-            "to": "2021-12-31",
+            "to": "2026-12-03",
             "total_pct": 0.0
           }
         }
@@ -117,29 +147,99 @@
         "vetoes": 0
       }
     },
+    "etf": {
+      "periods": {
+        "full": {
+          "AVLV": {
+            "cagr_pct": 13.1,
+            "from": "2022-01-03",
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 83.2
+          },
+          "RSP": {
+            "cagr_pct": 8.05,
+            "from": "2022-01-03",
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 46.3
+          },
+          "SPY": {
+            "cagr_pct": 10.71,
+            "from": "2022-01-03",
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 64.9
+          },
+          "portfolio": {
+            "cagr_pct": 13.24,
+            "from": "2022-01-03",
+            "max_drawdown_pct": 17.3,
+            "to": "2026-12-03",
+            "total_pct": 84.2
+          }
+        }
+      },
+      "trades": {
+        "buys": 22,
+        "closed": 0,
+        "sells_by_reason": {},
+        "vetoes": 0
+      }
+    },
     "rules": {
       "periods": {
         "full": {
           "RSP": {
-            "cagr_pct": 14.47,
+            "cagr_pct": 12.29,
             "from": "2012-03-12",
             "max_drawdown_pct": 39.0,
-            "to": "2021-12-31",
-            "total_pct": 276.3
+            "to": "2026-12-03",
+            "total_pct": 451.1
           },
           "SPY": {
-            "cagr_pct": 15.71,
+            "cagr_pct": 14.05,
             "from": "2012-03-12",
             "max_drawdown_pct": 33.7,
-            "to": "2021-12-31",
-            "total_pct": 318.1
+            "to": "2026-12-03",
+            "total_pct": 593.3
           },
           "portfolio": {
-            "cagr_pct": 5.58,
+            "cagr_pct": 5.54,
             "from": "2012-03-12",
             "max_drawdown_pct": 32.7,
-            "to": "2021-12-31",
-            "total_pct": 70.2
+            "to": "2026-12-03",
+            "total_pct": 121.2
+          }
+        },
+        "holdout": {
+          "AVLV": {
+            "cagr_pct": 13.17,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 83.8
+          },
+          "RSP": {
+            "cagr_pct": 8.06,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 46.5
+          },
+          "SPY": {
+            "cagr_pct": 10.82,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 65.8
+          },
+          "portfolio": {
+            "cagr_pct": 5.47,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 31.0,
+            "to": "2026-12-03",
+            "total_pct": 30.0
           }
         },
         "in_sample": {
@@ -167,72 +267,102 @@
         },
         "since_avlv": {
           "AVLV": {
-            "cagr_pct": 23.62,
+            "cagr_pct": 13.69,
             "from": "2021-09-23",
-            "max_drawdown_pct": 5.0,
-            "to": "2021-12-31",
-            "total_pct": 5.9
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 94.7
           },
           "RSP": {
-            "cagr_pct": 25.31,
+            "cagr_pct": 8.9,
             "from": "2021-09-23",
-            "max_drawdown_pct": 6.5,
-            "to": "2021-12-31",
-            "total_pct": 6.3
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 55.7
           },
           "SPY": {
-            "cagr_pct": 30.79,
+            "cagr_pct": 11.78,
             "from": "2021-09-23",
-            "max_drawdown_pct": 4.1,
-            "to": "2021-12-31",
-            "total_pct": 7.5
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 78.3
           },
           "portfolio": {
-            "cagr_pct": -2.54,
+            "cagr_pct": 5.03,
             "from": "2021-09-23",
-            "max_drawdown_pct": 6.2,
-            "to": "2021-12-31",
-            "total_pct": -0.7
+            "max_drawdown_pct": 31.0,
+            "to": "2026-12-03",
+            "total_pct": 29.1
           }
         }
       },
       "trades": {
-        "avg_closed_pct": 1.8,
-        "beat_spy_pct": 35.0,
-        "buys": 167,
-        "closed": 157,
+        "avg_closed_pct": 1.7,
+        "beat_spy_pct": 35.9,
+        "buys": 253,
+        "closed": 245,
         "sells_by_reason": {
-          "review": 109,
-          "stop": 50,
+          "review": 169,
+          "stop": 81,
           "valuation": 1
         },
         "vetoes": 0,
-        "win_rate_pct": 50.3
+        "win_rate_pct": 50.2
       }
     },
     "rules_ai": {
       "periods": {
         "full": {
           "RSP": {
-            "cagr_pct": 14.47,
+            "cagr_pct": 12.29,
             "from": "2012-03-12",
             "max_drawdown_pct": 39.0,
-            "to": "2021-12-31",
-            "total_pct": 276.3
+            "to": "2026-12-03",
+            "total_pct": 451.1
           },
           "SPY": {
-            "cagr_pct": 15.71,
+            "cagr_pct": 14.05,
             "from": "2012-03-12",
             "max_drawdown_pct": 33.7,
-            "to": "2021-12-31",
-            "total_pct": 318.1
+            "to": "2026-12-03",
+            "total_pct": 593.3
           },
           "portfolio": {
-            "cagr_pct": 5.58,
+            "cagr_pct": 5.54,
             "from": "2012-03-12",
             "max_drawdown_pct": 32.7,
-            "to": "2021-12-31",
-            "total_pct": 70.2
+            "to": "2026-12-03",
+            "total_pct": 121.2
+          }
+        },
+        "holdout": {
+          "AVLV": {
+            "cagr_pct": 13.17,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 83.8
+          },
+          "RSP": {
+            "cagr_pct": 8.06,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 46.5
+          },
+          "SPY": {
+            "cagr_pct": 10.82,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 65.8
+          },
+          "portfolio": {
+            "cagr_pct": 5.47,
+            "from": "2021-12-31",
+            "max_drawdown_pct": 31.0,
+            "to": "2026-12-03",
+            "total_pct": 30.0
           }
         },
         "in_sample": {
@@ -260,53 +390,53 @@
         },
         "since_avlv": {
           "AVLV": {
-            "cagr_pct": 23.62,
+            "cagr_pct": 13.69,
             "from": "2021-09-23",
-            "max_drawdown_pct": 5.0,
-            "to": "2021-12-31",
-            "total_pct": 5.9
+            "max_drawdown_pct": 19.5,
+            "to": "2026-12-03",
+            "total_pct": 94.7
           },
           "RSP": {
-            "cagr_pct": 25.31,
+            "cagr_pct": 8.9,
             "from": "2021-09-23",
-            "max_drawdown_pct": 6.5,
-            "to": "2021-12-31",
-            "total_pct": 6.3
+            "max_drawdown_pct": 21.4,
+            "to": "2026-12-03",
+            "total_pct": 55.7
           },
           "SPY": {
-            "cagr_pct": 30.79,
+            "cagr_pct": 11.78,
             "from": "2021-09-23",
-            "max_drawdown_pct": 4.1,
-            "to": "2021-12-31",
-            "total_pct": 7.5
+            "max_drawdown_pct": 24.5,
+            "to": "2026-12-03",
+            "total_pct": 78.3
           },
           "portfolio": {
-            "cagr_pct": -2.54,
+            "cagr_pct": 5.03,
             "from": "2021-09-23",
-            "max_drawdown_pct": 6.2,
-            "to": "2021-12-31",
-            "total_pct": -0.7
+            "max_drawdown_pct": 31.0,
+            "to": "2026-12-03",
+            "total_pct": 29.1
           }
         }
       },
       "trades": {
-        "avg_closed_pct": 1.8,
-        "beat_spy_pct": 35.0,
-        "buys": 167,
-        "closed": 157,
+        "avg_closed_pct": 1.7,
+        "beat_spy_pct": 35.9,
+        "buys": 253,
+        "closed": 245,
         "sells_by_reason": {
-          "review": 109,
-          "stop": 50,
+          "review": 169,
+          "stop": 81,
           "valuation": 1
         },
         "vetoes": 0,
-        "win_rate_pct": 50.3
+        "win_rate_pct": 50.2
       }
     }
   },
   "run": {
     "ai": false,
-    "end": "2021-12-31",
+    "end": "2026-12-03",
     "model": null,
     "name": "rules-2012",
     "no_stop": false,
