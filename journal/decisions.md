@@ -3,6 +3,23 @@
 Every change to the screen rules, the portfolio limits or the AI prompts goes here, with the date and the reason.
 A change to the screen rules voids the backtest pass until it is re-run.
 
+## 2026-12-04: AI replay, Jul to Dec 2026 (journal/backtests/ai-2026h2.md)
+
+- Claude (Opus 5.5) ran the three portfolios from 1 Jul to 3 Dec 2026, after its training data ends: 361 AI calls,
+  none failed (a usage limit paused the run for about 5 hours; it waited, nothing was skipped). No headlines in the
+  replay, so it is a weaker test than the live run.
+- Total return in dollars: RULES +0.4%, RULES+AI +0.4%, AI PICKS -1.2%; SPY -0.6%, equal weight (RSP) +3.4%, AVLV
+  +1.6%. Five months decide nothing either way.
+- RULES+AI was identical to RULES: the vet approved all 20 buys, several times noting that it saw only a filing's
+  8-K item tags, not what it said, and the watch job sold nothing. The live first build (27 Nov, with headlines) also
+  approved all 10. As built, the veto has not yet changed anything.
+- AI PICKS: 19 buys, each at a self-rated confidence of 0.55 to 0.58; of 9 closed, 3 gained, average -7.4%. Its
+  thesis-broken sells did worse than holding: CPAY, ICE and META, sold on 21 Aug, rose 10% to 14% by 3 Dec while SPY
+  fell 3.5%.
+- Nothing is changed because of this. Open for the owner: whether the vet and watch jobs should get the text of 8-K
+  filings (the press release), which they now see only as item tags. That is a prompt change: logged here, with
+  prompts/VERSION bumped.
+
 ## 2026-12-04: backtest verdict on RULES (journal/backtests/rules-2012*.md)
 
 - **RULES fails the plan's checks and gets no real money in March 2027.** With the -20% stop: 5.5% a year over

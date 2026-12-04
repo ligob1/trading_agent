@@ -1,0 +1,156 @@
+{
+  "coverage": {
+    "first_review_usable": "502 of 503",
+    "last_review_usable": "502 of 503",
+    "members_avg": 503,
+    "reviews": 3,
+    "screen_survivors_without_prices_pct": 0.7,
+    "usable_avg": 502
+  },
+  "name": "ai-2026h2",
+  "portfolios": {
+    "ai_picks": {
+      "periods": {
+        "full": {
+          "AVLV": {
+            "cagr_pct": 3.82,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 7.9,
+            "to": "2026-12-03",
+            "total_pct": 1.6
+          },
+          "RSP": {
+            "cagr_pct": 8.31,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 7.1,
+            "to": "2026-12-03",
+            "total_pct": 3.4
+          },
+          "SPY": {
+            "cagr_pct": -1.49,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 11.5,
+            "to": "2026-12-03",
+            "total_pct": -0.6
+          },
+          "portfolio": {
+            "cagr_pct": -2.9,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 10.7,
+            "to": "2026-12-03",
+            "total_pct": -1.2
+          }
+        }
+      },
+      "trades": {
+        "avg_closed_pct": -7.4,
+        "buys": 19,
+        "closed": 9,
+        "sells_by_reason": {
+          "ai_watch": 5,
+          "stop": 4
+        },
+        "vetoes": 0,
+        "win_rate_pct": 33.3
+      }
+    },
+    "rules": {
+      "periods": {
+        "full": {
+          "AVLV": {
+            "cagr_pct": 3.82,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 7.9,
+            "to": "2026-12-03",
+            "total_pct": 1.6
+          },
+          "RSP": {
+            "cagr_pct": 8.31,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 7.1,
+            "to": "2026-12-03",
+            "total_pct": 3.4
+          },
+          "SPY": {
+            "cagr_pct": -1.49,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 11.5,
+            "to": "2026-12-03",
+            "total_pct": -0.6
+          },
+          "portfolio": {
+            "cagr_pct": 1.03,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 10.1,
+            "to": "2026-12-03",
+            "total_pct": 0.4
+          }
+        }
+      },
+      "trades": {
+        "avg_closed_pct": -3.9,
+        "buys": 20,
+        "closed": 12,
+        "sells_by_reason": {
+          "review": 8,
+          "stop": 4
+        },
+        "vetoes": 0,
+        "win_rate_pct": 41.7
+      }
+    },
+    "rules_ai": {
+      "periods": {
+        "full": {
+          "AVLV": {
+            "cagr_pct": 3.82,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 7.9,
+            "to": "2026-12-03",
+            "total_pct": 1.6
+          },
+          "RSP": {
+            "cagr_pct": 8.31,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 7.1,
+            "to": "2026-12-03",
+            "total_pct": 3.4
+          },
+          "SPY": {
+            "cagr_pct": -1.49,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 11.5,
+            "to": "2026-12-03",
+            "total_pct": -0.6
+          },
+          "portfolio": {
+            "cagr_pct": 1.03,
+            "from": "2026-07-01",
+            "max_drawdown_pct": 10.1,
+            "to": "2026-12-03",
+            "total_pct": 0.4
+          }
+        }
+      },
+      "trades": {
+        "avg_closed_pct": -3.9,
+        "buys": 20,
+        "closed": 12,
+        "sells_by_reason": {
+          "review": 8,
+          "stop": 4
+        },
+        "vetoes": 0,
+        "win_rate_pct": 41.7
+      }
+    }
+  },
+  "run": {
+    "ai": true,
+    "end": "2026-12-03",
+    "model": "claude-opus-5-5",
+    "name": "ai-2026h2",
+    "no_stop": false,
+    "start": "2026-07-01"
+  }
+}
