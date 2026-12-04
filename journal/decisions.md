@@ -10,7 +10,7 @@ A change to the screen rules voids the backtest pass until it is re-run.
   logged variant): 9.3% a year, the holdout alone 15.5% (ahead of SPY, RSP and AVLV), but 6.3% in-sample and a worst
   fall of 48.9% (limit 35%). One good five-year stretch after a bad ten is not a pass.
 - The stop cost about 4 points a year over the whole run (81 stops in RULES, cash idle until the next review) and
-  saved 16 points of worst fall. Whether the paper portfolios keep it is the owner's call; noted here either way.
+  saved 16 points of worst fall. The owner keeps it (same day): dropping a rule right after seeing that it did worse in the past invites overfitting, and the stop is what a real-money position would carry.
 - The paper portfolios keep running unchanged as the comparison for the AI portfolios. The plan's fallback for
   money, an index savings plan, is the ETF plan started today.
 - Coverage: 448 of 497 index members usable in 2012, 502 of 505 by 2026; 17.8% of the companies passing the
