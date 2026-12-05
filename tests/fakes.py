@@ -63,6 +63,7 @@ class FakeWeb:
         self.filings = filings or {}      # {10-digit CIK: Atom XML}
         self.news = news or {}            # {yahoo symbol: [(title, RFC 822 time, link)]}
         self.daily_index = daily_index
+        self.docs = {}                    # {url: text} filing index pages and documents
 
     def get_json(self, url, ttl=None):
         self.calls.append(url)
@@ -83,6 +84,8 @@ class FakeWeb:
             return self.filings.get(cik, '<feed xmlns="http://www.w3.org/2005/Atom"></feed>')
         if "daily-index" in url:
             return self.daily_index
+        if url in self.docs:
+            return self.docs[url]
         if "/v8/finance/chart/" in url:
             sym = url.split("/v8/finance/chart/")[1].split("?")[0]
             if sym not in self.charts:
@@ -102,3 +105,20 @@ def sec_feed(company, entries):
                    for acc, form, items, when, link in entries)
     return ('<feed xmlns="http://www.w3.org/2005/Atom"><company-info><conformed-name>%s</conformed-name>'
             "</company-info>%s</feed>" % (company, body))
+
+
+def filing_index(cik, acc, docs):
+    """EDGAR's -index.htm page for one filing. docs: [(type, file name)]."""
+    folder = "/Archives/edgar/data/%d/%s/" % (int(cik), acc.replace("-", ""))
+    rows = "".join('<tr><td scope="row">%d</td><td scope="row">%s</td><td scope="row"><a href="%s%s">%s</a></td>'
+                   '<td scope="row">%s</td><td scope="row">100</td></tr>' % (i, t, folder, f, f, t)
+                   for i, (t, f) in enumerate(docs, 1))
+    return '<table class="tableFile" summary="Document Format Files"><tr><th>Seq</th></tr>%s</table>' % rows
+
+
+def add_filing(web, cik, acc, docs, texts):
+    """Serve one filing's index page and documents ({file name: html}) from a FakeWeb."""
+    base = "https://www.sec.gov/Archives/edgar/data/%d/%s/" % (int(cik), acc.replace("-", ""))
+    web.docs[base + "%s-index.htm" % acc] = filing_index(cik, acc, docs)
+    for name, body in texts.items():
+        web.docs[base + name] = body

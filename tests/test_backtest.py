@@ -106,6 +106,20 @@ class Filings(unittest.TestCase):
         self.assertEqual(items[0]["items"], ["5.02"])
         self.assertEqual(items[0]["time"].isoformat(), "2026-07-07T21:05:00+00:00")  # 17:05 New York
 
+    def test_filing_documents_only_once_public(self):
+        sub = {"filings": {"recent": {"form": ["8-K"], "accessionNumber": ["0000000042-26-000007"],
+                                      "acceptanceDateTime": ["2026-07-29T16:05:00.000Z"],
+                                      "primaryDocument": ["a.htm"], "items": ["2.02,9.01"]}}}
+        doc = "https://www.sec.gov/Archives/edgar/data/42/000000004226000007/ex991.htm"
+        web = machine({timetravel.SUBMISSIONS_URL % "0000000042": sub, doc: "<p>Q2 results</p>"})
+        web.set_now(NY(D(2026, 7, 29), dt.time(8, 35)))
+        with self.assertRaises(net.HttpError):
+            web.get(doc)                                                               # filed that afternoon
+        web.set_now(NY(D(2026, 7, 29), dt.time(16, 50)))
+        self.assertIn(b"Q2 results", web.get(doc))
+        with self.assertRaises(net.HttpError):                                         # unknown filing
+            web.get(doc.replace("000000004226000007", "000000004226000008"))
+
     def test_daily_index_only_for_days_that_ended(self):
         self.web.set_now(NY(D(2026, 7, 7), dt.time(16, 50)))
         with self.assertRaises(net.HttpError):

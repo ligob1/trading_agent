@@ -3,6 +3,28 @@
 Every change to the screen rules, the portfolio limits or the AI prompts goes here, with the date and the reason.
 A change to the screen rules voids the backtest pass until it is re-run.
 
+## 2026-12-05: prompts version 2 (the owner approved all three changes after the AI replay)
+
+Each change has a reason fixed before any new result: they answer the replay's failures, and they are judged only on
+the paper run from now on, never on the Jul-Dec 2026 months they came from.
+
+- **The AI reads what filings say.** Every company in a vet, watch or decide briefing now carries the opening text of
+  its latest quarterly results release (8-K item 2.02, up to 120 days old, about 3,000 characters, which covers the
+  headline numbers, the one-offs and the outlook) and of up to two other recent 8-Ks (about 1,500 each), quoted
+  inside the untrusted-data block. Before, it saw only that a filing existed. Case: META, sold on 21 Aug for a margin
+  drop "whose cause is not in the briefing"; its release said the drop was $2.4 billion of legal charges and $1.2
+  billion of severance, both one-off.
+- **Exit triggers are warnings, not orders.** The watch and decide answers carry `cause_known`; code acts on an AI
+  sell only when it is true, and otherwise keeps the stock with a note. New triggers must leave room for a normal
+  quarter. Case: CPAY, ICE and META were sold on triggers set a few points under the latest figures, then rose 10%
+  to 14% while the S&P 500 fell 3.5%. Stops (-20%) and the other rules are unchanged.
+- **Monthly self-review.** On the first evening of a month, each AI portfolio with newly closed trades or vetoes gets
+  them back with its own reasons and what followed, and proposes at most three general lessons (Telegram, and
+  journal/lessons/<month>.md). Nothing is applied by code: a lesson enters `prompts/lessons.md` only when the owner
+  approves it, as a logged prompt change like this one.
+- Briefings grow (a vet of 15 names by up to about 90,000 characters), so the AI uses more of the subscription on
+  review days; filing documents are fetched once and cached for 30 days.
+
 ## 2026-12-04: AI replay, Jul to Dec 2026 (journal/backtests/ai-2026h2.md)
 
 - Claude (Opus 5.5) ran the three portfolios from 1 Jul to 3 Dec 2026, after its training data ends: 361 AI calls,

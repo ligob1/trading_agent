@@ -40,6 +40,7 @@ MAX_CATCH_UP = 5
 SILENT = ("rules",)  # the control portfolio: in the track record, not in your Telegram
 AI_WATCHED = ("rules_ai", "ai_picks")
 AI_NEWS_LINE = "AI flags thesis-breaking news (you'll get a message)"
+AI_TRIGGER = "AI reviews (sells only for a clear cause) if: "
 
 
 class Deps:
@@ -180,7 +181,7 @@ def make_signal(deps, b, o, info, screen, prices_now, rate, trigger, review):
         common.update(sources=ai.get("sources") or [], ai_confidence=ai.get("confidence"))
     if o["side"] == "buy":
         amount = float(o["notional"])
-        extra = list(ai.get("exit_triggers") or []) + ([AI_NEWS_LINE] if b.name in AI_WATCHED else [])
+        extra = [AI_TRIGGER + e for e in ai.get("exit_triggers") or []] + ([AI_NEWS_LINE] if b.name in AI_WATCHED else [])
         stop_pct = b.cfg.get("stop_loss_pct")
         if o.get("savings_plan"):
             reasons = o["why"]
@@ -356,9 +357,71 @@ def run_evening(deps, day, state, catch_up=False):
         path = report.export_csv(deps.ledger, os.path.join(paths.JOURNAL, "exports",
                                                            "signals-%s.csv" % last[:7]))
         deps.telegram.send_document(path, caption="All signals up to %s (opens in Excel or Numbers)" % last[:7])
+    if last and last[:7] != day.isoformat()[:7] and deps.ai is not None:
+        monthly_self_review(deps, day, state, price_on)
     state["done"]["evening"] = day.isoformat()
     save_state(state)
     return sections
+
+
+def review_material(ledger, name, price_on, since=None):
+    """(closed trades, vetoes) of one portfolio for its self-review; `since` (iso) keeps only the newer ones."""
+    buys = {s["id"]: s for s in ledger.find(portfolio=name, action="BUY")}
+    sells = {s["closes"]: s for s in ledger.find(portfolio=name, action="SELL_ALL", status="filled") if s.get("closes")}
+    spy_now = price_on("SPY", None)
+    trades = []
+    for o in report.buy_outcomes(ledger, price_on):
+        if o["portfolio"] != name or o["open"] or (since and o["exit_date"] <= since):
+            continue
+        b, sell = buys.get(o["id"]) or {}, sells.get(o["id"]) or {}
+        now, out = price_on(o["ticker"], None), price_on(o["ticker"], o["exit_date"])
+        spy_out = price_on("SPY", o["exit_date"])
+        trades.append(dict(o, buy_reason=b.get("reasons"), confidence=b.get("ai_confidence"),
+                           triggers=[c[len(AI_TRIGGER):] for c in (b.get("conditions") or [])
+                                     if c.startswith(AI_TRIGGER)],
+                           exit_trigger=sell.get("trigger"),
+                           after_pct=100.0 * (now / out - 1) if now and out else None,
+                           spy_after_pct=100.0 * (spy_now / spy_out - 1) if spy_now and spy_out else None))
+    vetoes = []
+    for v in ledger.find(portfolio=name, action="VETO"):
+        d = (v.get("created_at") or "")[:10]
+        if since and d <= since:
+            continue
+        now, spy0 = price_on(v["ticker"], None), price_on("SPY", d)
+        vetoes.append({"id": v["id"], "ticker": v["ticker"], "date": d, "reason": v.get("reasons"),
+                       "since_pct": 100.0 * (now / v["price_at_signal"] - 1) if now and v.get("price_at_signal") else None,
+                       "spy_since_pct": 100.0 * (spy_now / spy0 - 1) if spy_now and spy0 else None})
+    return trades[-40:], vetoes[-20:]
+
+
+def monthly_self_review(deps, day, state, price_on):
+    """First evening of a month: each AI portfolio looks back at its closed trades and vetoes and proposes lessons.
+    Nothing changes until the owner approves a lesson (then it goes into prompts/lessons.md, logged as a prompt
+    change). Skipped while a portfolio has nothing new to look back on."""
+    done = state.setdefault("self_review", {})
+    month = day.isoformat()[:7]
+    for name in AI_WATCHED:
+        trades, vetoes = review_material(deps.ledger, name, price_on, done.get(name))
+        if not trades and not vetoes:
+            continue
+        ans = deps.ai.self_review(paths.LABELS[name], day, trades, vetoes)
+        if ans is None:
+            continue
+        done[name] = day.isoformat()
+        lines = ["Monthly self-review: %d closed trades and %d vetoes since the last one." % (len(trades), len(vetoes)),
+                 "", ans["summary"]]
+        if ans["lessons"]:
+            lines += ["", "Lessons it proposes (nothing changes unless you approve one; tell Claude, for example "
+                          "\"approve P-%s-1\"):" % month]
+            for i, l in enumerate(ans["lessons"], 1):
+                lines.append("P-%s-%d [%s] %s (evidence: %s)" % (month, i, l["applies_to"], l["lesson"], l["evidence"]))
+        else:
+            lines += ["", "No lessons proposed."]
+        text = "[%s · PAPER] %s" % (paths.LABELS[name], "\n".join(lines))
+        folder = paths.ensure_dir(os.path.join(paths.JOURNAL, "lessons"))
+        with open(os.path.join(folder, "%s.md" % month), "a", encoding="utf-8") as fh:
+            fh.write("## %s, %s\n\n%s\n\n" % (paths.LABELS[name], day.isoformat(), "\n".join(lines)))
+        deps.telegram.send_message(text)
 
 
 def make_price_on(deps, info, closes, day):

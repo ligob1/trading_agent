@@ -31,6 +31,7 @@ FOREVER = float("inf")
 HISTORY_START = dt.date(2010, 1, 1)
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK%s.json"
 EMPTY_RSS = b"<rss><channel></channel></rss>"
+FILING_DOC = re.compile(r"^/Archives/edgar/data/(\d+)/(\d{18})/[^/]+$")
 
 
 def ny_to_utc(day, at):
@@ -82,6 +83,11 @@ class TimeTravelWeb:
             return self.http.get(url, FOREVER)
         if u.netloc == "data.sec.gov" and u.path.startswith("/api/xbrl/companyfacts/"):
             return json.dumps(self._facts(url)).encode("utf-8")
+        m = FILING_DOC.match(u.path) if u.netloc == "www.sec.gov" else None
+        if m:
+            if not self._public(m.group(1), m.group(2)):
+                raise net.HttpError("replay: filing not public yet: %s" % url, 404)
+            return self.http.get(url, FOREVER)  # a filed document never changes
         raise net.HttpError("replay: no point-in-time source for %s" % url, 404)
 
     def get_text(self, url, ttl=None):
@@ -205,6 +211,19 @@ class TimeTravelWeb:
 
     def submissions(self, cik):
         return self.http.get_json(SUBMISSIONS_URL % str(cik).zfill(10), FOREVER)
+
+    def _public(self, cik, acc_digits):
+        """Whether a filing (accession without dashes) was accepted before the simulated time."""
+        try:
+            recent = (self.submissions(cik).get("filings") or {}).get("recent") or {}
+        except net.HttpError:
+            return False
+        now = self.ny().strftime("%Y-%m-%dT%H:%M:%S")
+        for i, acc in enumerate(recent.get("accessionNumber") or []):
+            if acc.replace("-", "") == acc_digits:
+                accepted = (recent["acceptanceDateTime"][i] or "")[:19]
+                return bool(accepted) and accepted < now
+        return False
 
     def _sec_feed(self, q):
         """The company's 8-Ks accepted before the simulated time, newest first, as EDGAR's Atom feed."""

@@ -124,6 +124,14 @@ A message comes on the first evening of each month for a year, with the two amou
 up once as a savings plan (free, no €1 fee): search each ISIN, choose "Savings plan", the amount, monthly. After the 12th
 instalment it just holds: no stop, no sell signals. Why this way and not dip-buying: `journal/backtests/etf-plan.md`.
 
+## The AI's monthly self-review
+
+On the first evening of each month, RULES+AI and AI PICKS each look back at their closed trades and vetoes (only when
+there is something new) and send you up to three proposed lessons, numbered like `P-2027-01-1`. Nothing changes by
+itself. To accept one, tell Claude in a session "approve P-2027-01-1": it adds the lesson to `prompts/lessons.md`,
+logs it in `journal/decisions.md` and bumps `prompts/VERSION`, and the server gets it with the next update. To ignore
+a proposal, do nothing. Past proposals are kept in `journal/lessons/`.
+
 ## Asking the bot
 
 Send these to your bot in Telegram (it answers within 15 minutes, only you):

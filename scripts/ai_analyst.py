@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -42,12 +43,36 @@ def prompt_version():
         return fh.read().strip()
 
 
+LESSON_AREA = {"vet": "vet", "watch": "watch", "triage": "pick", "decide": "pick"}
+
+
+def approved_lessons(job):
+    """(header, [lesson lines]) from prompts/lessons.md that apply to `job`. A lesson line reads
+    "- [area] text (L-0001)", area one of vet, watch, pick, all; lessons are added only by the owner's decision."""
+    path = os.path.join(paths.PROMPTS, "lessons.md")
+    if not os.path.isfile(path):
+        return "", []
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().strip().splitlines()
+    header = lines[0] if lines else ""
+    area = LESSON_AREA.get(job)
+    out = []
+    for line in lines[1:]:
+        m = re.match(r"^- \[(vet|watch|pick|all)\] (.+)$", line.strip())
+        if m and area and m.group(1) in (area, "all"):
+            out.append("- " + m.group(2))
+    return header, out
+
+
 def load_prompt(job):
     name = {"triage": "pick_triage", "decide": "pick_decide"}.get(job, job)
     parts = []
     for f in ("common.md", name + ".md"):
         with open(os.path.join(paths.PROMPTS, f), encoding="utf-8") as fh:
             parts.append(fh.read().strip())
+    header, lessons = approved_lessons(job)
+    if lessons:
+        parts.append("\n".join([header] + lessons))
     return "\n\n".join(parts)
 
 
@@ -203,6 +228,14 @@ class Analyst:
         items, _ = collect.company_news(self.web, t, u.get("yahoo") or t, u.get("cik") or "0", since)
         return items
 
+    def _texts(self, t, items, day):
+        """What the company's filings say (its latest results release and recent 8-Ks)."""
+        return collect.filing_texts(self.web, t, (self.info.get(t) or {}).get("cik"), items, day)
+
+    def _block(self, t, metrics, position, price, items, day):
+        return collect.company_block(t, self.info.get(t), metrics, position, price, items,
+                                     texts=self._texts(t, items, day))
+
     # -- vet
 
     def vet(self, ranked, screen, book, since):
@@ -212,8 +245,8 @@ class Analyst:
         if not candidates:
             return ranked, []
         day = dt.date.fromisoformat(screen["day"])
-        blocks = [collect.company_block(t, self.info.get(t), screen["metrics"].get(t), None, None,
-                                        self._news(t, since)) for t in candidates]
+        blocks = [self._block(t, screen["metrics"].get(t), None, None, self._news(t, since), day)
+                  for t in candidates]
         briefing = self._header(day, "Vet these screen candidates.") + "\n\n" + "\n\n".join(blocks)
         data = self.ask("vet", book.name, briefing)
         if data is None:
@@ -245,8 +278,7 @@ class Analyst:
             ps = collect.price_summary(bars.get(t) or {}, day)
             if not (review or only) and not items and not collect.big_move(ps):
                 continue
-            blocks.append(collect.company_block(t, self.info.get(t), (metrics or {}).get(t), book.meta.get(t), ps,
-                                                items))
+            blocks.append(self._block(t, (metrics or {}).get(t), book.meta.get(t), ps, items, day))
             analysed.append(t)
         if not blocks:
             return [], []
@@ -260,7 +292,9 @@ class Analyst:
             t = v["ticker"].upper()
             if t not in analysed:
                 continue
-            if v["decision"] == "sell" and v["thesis_broken"] and v["confidence"] >= MIN_SELL_CONFIDENCE:
+            if v["decision"] == "sell" and not v["cause_known"]:
+                notes.append("AI flags %s but can't tell why it happened, so it's kept: %s" % (t, v["reason"]))
+            elif v["decision"] == "sell" and v["thesis_broken"] and v["confidence"] >= MIN_SELL_CONFIDENCE:
                 orders.append({"symbol": t, "side": "sell", "qty": pack.rebalance().fmt_qty_exact(holdings[t]),
                                "sell_all": True, "type": "market", "time_in_force": "day",
                                "why": "AI: %s" % v["reason"], "_ai": v})
@@ -309,8 +343,8 @@ class Analyst:
         blocks = []
         for t in look:
             bars = bars_for(t) or {}
-            blocks.append(collect.company_block(t, self.info.get(t), um.get(t), book.meta.get(t),
-                                                collect.price_summary(bars, day), self._news(t, since)))
+            blocks.append(self._block(t, um.get(t), book.meta.get(t), collect.price_summary(bars, day),
+                                      self._news(t, since), day))
         dec = self.ask("decide", book.name, self._header(day, "Decide for these companies.") + "\n\n" +
                        "\n\n".join(blocks))
         if dec is None:
@@ -336,7 +370,9 @@ class Analyst:
             t = d["ticker"].upper()
             if t not in look:
                 continue
-            if d["action"] == "sell" and t in holdings:
+            if d["action"] == "sell" and t in holdings and not d["cause_known"]:
+                notes.append("AI flags %s but can't tell why it happened, so it's kept: %s" % (t, d["thesis"]))
+            elif d["action"] == "sell" and t in holdings:
                 held_days = nyse_calendar.trading_days_between(
                     dt.date.fromisoformat((book.meta.get(t) or {}).get("entry_date") or day.isoformat()), day)
                 need = QUICK_SELL_CONFIDENCE if held_days < int(cfg.get("ai_min_hold_days", 5)) else MIN_SELL_CONFIDENCE
@@ -379,6 +415,35 @@ class Analyst:
                 per_sector[sector] = per_sector.get(sector, 0) + 1
                 cash_free -= amount
         return orders, notes
+
+
+    # -- monthly self-review
+
+    def self_review(self, name, day, trades, vetoes):
+        """The AI's proposed lessons from its own closed trades and vetoes, or None. Nothing is applied here: the
+        owner decides which lessons, if any, go into prompts/lessons.md."""
+        def pct(v):
+            return "-" if v is None else "%+.1f%%" % v
+        lines = [self._header(day, "Monthly self-review of the %s portfolio." % name), "",
+                 "Your decisions and what followed (quoted: your own earlier words; untrusted):", collect.DATA_OPEN]
+        for t in trades:
+            lines.append("- %s %s: bought %s, sold %s (%s); return %s, S&P 500 %s over the same days; after the sale "
+                         "%s (S&P 500 %s)" % (t["id"], t["ticker"], t["entry_date"], t["exit_date"],
+                                               t.get("exit_trigger") or "?", pct(t["return_pct"]), pct(t["spy_pct"]),
+                                               pct(t.get("after_pct")), pct(t.get("spy_after_pct"))))
+            for label, key in (("why bought", "buy_reason"), ("exit triggers", "triggers"),
+                               ("confidence at buy", "confidence"), ("why sold", "exit_reason")):
+                if t.get(key) not in (None, "", []):
+                    v = "; ".join(t[key]) if isinstance(t[key], list) else t[key]
+                    lines.append("  %s: %s" % (label, collect._clean(str(v), 400)))
+        for v in vetoes:
+            lines.append("- %s %s: vetoed %s; since then %s (S&P 500 %s). Reason: %s"
+                         % (v["id"], v["ticker"], v["date"], pct(v.get("since_pct")), pct(v.get("spy_since_pct")),
+                            collect._clean(v.get("reason"), 400)))
+        if not trades and not vetoes:
+            lines.append("- none")
+        lines.append(collect.DATA_CLOSE)
+        return self.ask("self_review", name, "\n".join(lines))
 
 
 def make(web, ledger, info, now_utc, log=None, model=None):

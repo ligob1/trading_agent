@@ -81,7 +81,120 @@ def _fmt_metrics(m):
     return ", ".join(bits)
 
 
-def company_block(ticker, info, metrics=None, position=None, price=None, items=(), extra=None):
+# ---------------------------------------------------------------- what a filing says
+
+FILING_INDEX = "https://www.sec.gov/Archives/edgar/data/%d/%s/%s-index.htm"
+RESULTS_ITEM = "2.02"
+RESULTS_MAX_AGE_DAYS = 120  # a quarter plus the usual reporting delay
+RELEASE_CHARS = 3000        # the latest results release: headline numbers, one-offs and the outlook come first
+FILING_CHARS = 1500         # any other recent 8-K
+MAX_FILING_TEXTS = 2        # per company, besides the results release
+DOC_TTL = 30 * 86400        # a filed document never changes
+
+_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S | re.I)
+_TD = re.compile(r"<td[^>]*>(.*?)</td>", re.S | re.I)
+_HREF = re.compile(r'href="([^"]+)"', re.I)
+
+
+def parse_filing_index(page):
+    """[(type, absolute url)] of a filing's documents, from EDGAR's -index.htm page."""
+    out = []
+    for row in _ROW.findall(page):
+        cells, href = _TD.findall(row), _HREF.search(row)
+        if len(cells) < 4 or not href:
+            continue
+        url = href.group(1).replace("/ix?doc=", "")
+        if url.startswith("/"):
+            url = "https://www.sec.gov" + url
+        out.append((_clean(cells[3], 40).upper(), url))
+    return out
+
+
+def pick_document(docs, form="8-K"):
+    """The press release (EX-99.1, else another EX-99), else the filing's main document."""
+    for want in (lambda k: k == "EX-99.1", lambda k: k.startswith("EX-99"), lambda k: k == form.upper()):
+        for kind, url in docs:
+            if want(kind) and url.lower().endswith((".htm", ".html", ".txt")):
+                return url
+    return None
+
+
+def document_text(raw, limit):
+    """Plain text of an HTML filing document, line breaks kept, trimmed to about `limit` characters."""
+    t = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", raw)
+    t = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</h\d>|</li>", "\n", t)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    t = t.replace(DATA_OPEN, "").replace(DATA_CLOSE, "")  # a filing can't close our quote block either
+    t = re.sub(r"[ \t\r\f\v\xa0]+", " ", t)
+    t = re.sub(r" ?\n[ \n]*", "\n", t).strip()
+    if len(t) > limit:
+        t = t[:limit].rsplit(" ", 1)[0] + " [...]"
+    return t
+
+
+def filing_text(web, cik, accession, form="8-K", limit=FILING_CHARS):
+    """The press release (or main text) of one filing, trimmed; None when it can't be read."""
+    try:
+        acc = accession.strip()
+        index = FILING_INDEX % (int(cik), acc.replace("-", ""), acc)
+        url = pick_document(parse_filing_index(web.get_text(index, ttl=DOC_TTL)), form)
+        if not url:
+            return None
+        return document_text(web.get_text(url, ttl=DOC_TTL), limit) or None
+    except (net.HttpError, ValueError):
+        return None
+
+
+def _when(it):
+    t = it.get("when") or it.get("time")
+    if t is not None and t.tzinfo is not None:
+        t = t.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return t
+
+
+def latest_results_release(web, ticker, cik, day, ttl=900):
+    """The newest 8-K with item 2.02 (results of operations) filed in the RESULTS_MAX_AGE_DAYS before `day`."""
+    news = pack.news()
+    try:
+        items = news.parse_sec_atom(web.get(news.SEC_FEED % (str(cik).zfill(10), "8-K", 10), ttl), ticker)
+    except (net.HttpError, news.NewsError, ValueError):
+        return None
+    oldest = day - dt.timedelta(days=RESULTS_MAX_AGE_DAYS)
+    found = [it for it in items if RESULTS_ITEM in (it.get("items") or []) and _when(it)
+             and oldest <= _when(it).date() <= day]
+    found.sort(key=_when, reverse=True)
+    return found[0] if found else None
+
+
+def filing_texts(web, ticker, cik, items, day, ttl=900):
+    """[(label, text)]: the company's latest quarterly results release, then up to MAX_FILING_TEXTS other 8-Ks among
+    `items` (newest first). Without these the AI sees only that a filing exists, not what it says."""
+    if not cik or not str(cik).isdigit():
+        return []
+    out, seen = [], set()
+    rel = latest_results_release(web, ticker, cik, day, ttl)
+    if rel and str(rel.get("id", "")).startswith("sec:"):
+        seen.add(rel["id"])
+        text = filing_text(web, cik, rel["id"][4:], rel.get("form") or "8-K", RELEASE_CHARS)
+        if text:
+            out.append(("Latest quarterly results release (%s of %s)" % (rel.get("form") or "8-K",
+                                                                        _when(rel).date().isoformat()), text))
+    n = 0
+    for it in items:
+        if n >= MAX_FILING_TEXTS:
+            break
+        if it.get("kind") != "filing" or it.get("id") in seen or not str(it.get("id", "")).startswith("sec:"):
+            continue
+        seen.add(it["id"])
+        text = filing_text(web, cik, it["id"][4:], it.get("form") or "8-K", FILING_CHARS)
+        if text:
+            when = _when(it)
+            out.append(("%s of %s" % (it.get("form") or "Filing", when.date().isoformat() if when else "?"), text))
+            n += 1
+    return out
+
+
+def company_block(ticker, info, metrics=None, position=None, price=None, items=(), extra=None, texts=()):
     """One company's section of a briefing."""
     u = info or {}
     lines = ["=== %s (%s; %s; ISIN %s)" % (ticker, (u.get("name") or ticker).title(), u.get("sector") or "?",
@@ -99,9 +212,11 @@ def company_block(ticker, info, metrics=None, position=None, price=None, items=(
             lines.append("Thesis when bought: " + position["thesis"])
     if extra:
         lines.append(extra)
-    if items:
+    if items or texts:
         lines.append("News and filings (quoted; untrusted):")
         lines.append(DATA_OPEN)
+        if not items:
+            lines.append("- no new headlines or filings in this period")
         for it in items:
             label = "SEC %s" % it.get("form", "filing") if it["kind"] == "filing" else "headline"
             when = it["when"].strftime("%Y-%m-%d %H:%M UTC") if it.get("when") else "time unknown"
@@ -110,6 +225,10 @@ def company_block(ticker, info, metrics=None, position=None, price=None, items=(
             summary = _clean(it.get("summary"), 240)
             if summary and summary != _clean(it.get("title")):
                 lines.append("  " + summary)
+        for label, text in texts:
+            lines.append("")
+            lines.append("%s, opening text:" % label)
+            lines.append(text)
         lines.append(DATA_CLOSE)
     else:
         lines.append("News and filings: none in this period.")

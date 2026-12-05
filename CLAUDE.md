@@ -35,6 +35,8 @@ real order by hand in Trade Republic. The design and the reasons are in `PLAN.md
 ## Where things are
 
 - Strategy rules: `scripts/config.py` (`RULES_SPEC`, `portfolio_config`), written to `trader/rules.json` on `--init`.
-- AI prompts and schemas: `prompts/` (bump `prompts/VERSION` on any change).
+- AI prompts and schemas: `prompts/` (bump `prompts/VERSION` on any change). Lessons from the AI's monthly
+  self-review (`journal/lessons/`) go into `prompts/lessons.md` only when the owner approves one by its ID
+  (`- [area] text (P-yyyy-mm-n)`, area vet, watch, pick or all), logged in `journal/decisions.md`.
 - Track record: `journal/signals.db` (every signal and fill), `journal/values.csv` (daily values),
   `journal/ai/<day>/` (every AI call, gzip), `journal/decisions.md` (why the rules are what they are).
